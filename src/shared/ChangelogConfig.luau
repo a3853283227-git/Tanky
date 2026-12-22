@@ -3,9 +3,16 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.004"
+ChangelogConfig.CurrentVersion = "v0.005"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.005",
+		date = "22-12-2026",
+		notes = {
+			"Added full scroll zoom all the way into commander first-person view inside the hatch.",
+		},
+	},
 	{
 		version = "v0.004",
 		date = "22-12-2026",
