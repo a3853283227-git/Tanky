@@ -1,5 +1,5 @@
 --!strict
--- TankManager.luau: Beheert teams, player loadouts, 3D tank-spawns (avatar uit het luik), HP, XP en score.
+-- TankManager.luau: Manages teams, player & bot loadouts, 3D tank spawns (avatar out of hatch), HP, XP, and score.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,7 +12,10 @@ local Remotes = require(Shared.Remotes)
 local ArenaManager = require(script.Parent.ArenaManager)
 
 export type PlayerRecord = {
-	player: Player,
+	player: Player?,
+	isBot: boolean,
+	botId: string?,
+	displayName: string,
 	team: string,
 	loadout: TankConfig.Loadout,
 	level: number,
@@ -22,18 +25,29 @@ export type PlayerRecord = {
 	alive: boolean,
 	lastFireTime: number,
 	turretYaw: number,
+	botImpulse: Vector3,
 	tank: TankBuilder.BuiltTank?,
 }
 
 local TankManager = {}
 
 local records: { [Player]: PlayerRecord } = {}
+local botRecords: { [string]: PlayerRecord } = {}
+local botCounter = 0
 local tanksFolder: Folder
 local teamScores = { Blue = 0, Red = 0 }
 
 local function syncScores()
 	ReplicatedStorage:SetAttribute("BlueScore", teamScores.Blue)
 	ReplicatedStorage:SetAttribute("RedScore", teamScores.Red)
+end
+
+local function syncBotCount()
+	local count = 0
+	for _ in pairs(botRecords) do
+		count += 1
+	end
+	ReplicatedStorage:SetAttribute("BotCount", count)
 end
 
 local function pickBalancedTeam(): string
@@ -70,6 +84,9 @@ local function updateOverheadBar(rec: PlayerRecord)
 end
 
 local function pushState(rec: PlayerRecord)
+	if not rec.player then
+		return
+	end
 	Remotes.Get("PlayerState"):FireClient(rec.player, {
 		team = rec.team,
 		loadout = rec.loadout,
@@ -91,12 +108,16 @@ local function attachOverheadBillboard(rec: PlayerRecord, pivot: BasePart)
 	bb.StudsOffset = Vector3.new(0, 5.4, 0)
 	bb.AlwaysOnTop = false
 	bb.MaxDistance = 120
+	if rec.player then
+		-- Hide own overhead name & HP bar; other players still see it
+		bb.PlayerToHideFrom = rec.player
+	end
 	bb.Parent = pivot
 
 	local nameLbl = Instance.new("TextLabel")
 	nameLbl.Size = UDim2.new(1, 0, 0, 14)
 	nameLbl.BackgroundTransparency = 1
-	nameLbl.Text = rec.player.DisplayName
+	nameLbl.Text = rec.displayName
 	nameLbl.TextColor3 = Color3.new(1, 1, 1)
 	nameLbl.TextStrokeTransparency = 0.35
 	nameLbl.Font = Enum.Font.GothamBold
@@ -126,18 +147,61 @@ local function attachOverheadBillboard(rec: PlayerRecord, pivot: BasePart)
 	fillCorner.Parent = fill
 end
 
+local function attachBotCommander(built: TankBuilder.BuiltTank, teamName: string)
+	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
+	local seatCF = built.seat.CFrame
+
+	local torso = Instance.new("Part")
+	torso.Name = "BotTorso"
+	torso.Size = Vector3.new(1.5, 1.3, 1.0)
+	torso.CFrame = seatCF * CFrame.new(0, 1.45, 0)
+	torso.Color = palette.secondary
+	torso.Material = Enum.Material.SmoothPlastic
+	torso.CanCollide = false
+	torso.Massless = true
+	torso.Parent = built.model
+
+	local head = Instance.new("Part")
+	head.Name = "BotHead"
+	head.Size = Vector3.new(1.25, 1.25, 1.25)
+	head.CFrame = seatCF * CFrame.new(0, 2.55, 0)
+	head.Color = Color3.fromRGB(235, 240, 248)
+	head.Material = Enum.Material.SmoothPlastic
+	head.CanCollide = false
+	head.Massless = true
+	head.Parent = built.model
+
+	local visor = Instance.new("Part")
+	visor.Name = "BotVisor"
+	visor.Size = Vector3.new(1.0, 0.36, 0.25)
+	visor.CFrame = seatCF * CFrame.new(0, 2.6, -0.58)
+	visor.Color = palette.shot
+	visor.Material = Enum.Material.Neon
+	visor.CanCollide = false
+	visor.Massless = true
+	visor.Parent = built.model
+
+	for _, p in ipairs({ torso, head, visor }) do
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = built.turretPivot
+		w.Part1 = p
+		w.Parent = built.turretPivot
+	end
+end
+
 local function cleanupTank(rec: PlayerRecord)
 	if rec.tank then
-		-- Maak character los van seat voordat model weg gaat
-		local char = rec.player.Character
-		if char then
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			if hum then
-				hum.Sit = false
-			end
-			for _, desc in ipairs(char:GetDescendants()) do
-				if desc:IsA("Weld") and desc.Name == "SeatWeld" then
-					desc:Destroy()
+		if rec.player then
+			local char = rec.player.Character
+			if char then
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum then
+					hum.Sit = false
+				end
+				for _, desc in ipairs(char:GetDescendants()) do
+					if desc:IsA("Weld") and desc.Name == "SeatWeld" then
+						desc:Destroy()
+					end
 				end
 			end
 		end
@@ -181,7 +245,7 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 	attachOverheadBillboard(rec, built.turretPivot)
 	rec.tank = built
 
-	-- Zet avatar gewichtloos & zonder eigen botsing zodat de tank soepel rijdt en de avatar uit het luik steekt
+	-- Keep avatar weightless & non-colliding so tank drives cleanly with avatar out of hatch
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.Massless = true
@@ -189,6 +253,8 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 		end
 	end
 
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 	hum.JumpPower = 0
 	hum.JumpHeight = 0
 	hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
@@ -197,13 +263,118 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 	built.seat.Disabled = false
 	built.seat:Sit(hum)
 
-	-- Geef netwerk-eigendom aan de speler voor 60 FPS lag-vrije tankbesturing
+	-- Grant network ownership to player for 60 FPS responsive controls
 	pcall(function()
 		built.chassis:SetNetworkOwner(player)
 	end)
 
 	updateOverheadBar(rec)
 	pushState(rec)
+end
+
+function TankManager.RespawnBot(rec: PlayerRecord)
+	if not rec.botId or not botRecords[rec.botId] then
+		return
+	end
+	cleanupTank(rec)
+
+	local derived = TankConfig.ComputeDerived(rec.loadout)
+	rec.maxHP = derived.maxHP
+	rec.hp = rec.maxHP
+	rec.alive = true
+	rec.botImpulse = Vector3.zero
+
+	local spawnCF = ArenaManager.GetSpawnCFrame(rec.team)
+	local built = TankBuilder.Build(rec.loadout, rec.team, spawnCF)
+	built.model.Name = "Tank_" .. rec.botId
+	built.model:SetAttribute("BotId", rec.botId)
+	built.model:SetAttribute("Team", rec.team)
+	built.model:SetAttribute("Hull", rec.loadout.hull)
+	built.model:SetAttribute("Turret", rec.loadout.turret)
+	built.model:SetAttribute("Shape", rec.loadout.shape)
+	built.model.Parent = tanksFolder
+
+	attachBotCommander(built, rec.team)
+	attachOverheadBillboard(rec, built.turretPivot)
+	rec.tank = built
+
+	pcall(function()
+		built.chassis:SetNetworkOwner(nil)
+	end)
+
+	updateOverheadBar(rec)
+end
+
+function TankManager.SpawnBot(teamName: string, customLoadout: TankConfig.Loadout?): PlayerRecord
+	botCounter += 1
+	local botId = "Bot_" .. tostring(botCounter)
+	local shapes = { "Dome", "Cylinder", "Box" }
+	local hulls = { "Treads", "Wallclimber", "Hover", "Spring", "Rubber" }
+	local turrets = { "Basic", "Twin", "Ricochet", "Drill" }
+
+	local loadout = customLoadout or {
+		shape = shapes[math.random(1, #shapes)],
+		hull = hulls[math.random(1, #hulls)],
+		turret = turrets[math.random(1, #turrets)],
+		stats = {
+			Armor = 3,
+			Mobility = 3,
+			BulletSize = 2,
+			Force = 2,
+			FireRate = 2,
+			Damage = 3,
+		},
+	}
+
+	local rec: PlayerRecord = {
+		player = nil,
+		isBot = true,
+		botId = botId,
+		displayName = string.format("%s Bot #%d", teamName, botCounter),
+		team = teamName,
+		loadout = loadout,
+		level = 1,
+		xp = 0,
+		hp = 100,
+		maxHP = 100,
+		alive = false,
+		lastFireTime = 0,
+		turretYaw = 0,
+		botImpulse = Vector3.zero,
+		tank = nil,
+	}
+
+	botRecords[botId] = rec
+	TankManager.RespawnBot(rec)
+	syncBotCount()
+	return rec
+end
+
+function TankManager.ClearBots()
+	for id, rec in pairs(botRecords) do
+		cleanupTank(rec)
+		botRecords[id] = nil
+	end
+	syncBotCount()
+end
+
+function TankManager.GetBotRecords(): { PlayerRecord }
+	local list: { PlayerRecord } = {}
+	for _, rec in pairs(botRecords) do
+		table.insert(list, rec)
+	end
+	return list
+end
+
+function TankManager.GetAllRecords(): { PlayerRecord }
+	local list: { PlayerRecord } = {}
+	for _, rec in pairs(records) do
+		table.insert(list, rec)
+	end
+	for _, rec in pairs(botRecords) do
+		table.insert(list, rec)
+	end
+	return list
 end
 
 function TankManager.GetRecord(player: Player): PlayerRecord?
@@ -220,6 +391,10 @@ function TankManager.GetRecordFromPart(part: BasePart): PlayerRecord?
 				return records[owner]
 			end
 		end
+		local botId = model:GetAttribute("BotId")
+		if typeof(botId) == "string" and botRecords[botId] then
+			return botRecords[botId]
+		end
 		local charPlayer = Players:GetPlayerFromCharacter(model)
 		if charPlayer and records[charPlayer] then
 			return records[charPlayer]
@@ -230,6 +405,9 @@ function TankManager.GetRecordFromPart(part: BasePart): PlayerRecord?
 end
 
 function TankManager.AwardXP(rec: PlayerRecord, amount: number)
+	if rec.isBot or not rec.player then
+		return
+	end
 	rec.xp += amount
 	while rec.xp >= rec.level * 100 do
 		rec.xp -= rec.level * 100
@@ -251,7 +429,7 @@ function TankManager.DamageTank(targetRec: PlayerRecord, damage: number, attacke
 	updateOverheadBar(targetRec)
 	pushState(targetRec)
 
-	if attackerRec then
+	if attackerRec and attackerRec.player then
 		Remotes.Get("EffectFX"):FireClient(attackerRec.player, {
 			kind = "HitMarker",
 			damage = math.round(damage),
@@ -260,11 +438,14 @@ function TankManager.DamageTank(targetRec: PlayerRecord, damage: number, attacke
 	end
 
 	if knockbackVec and targetRec.tank then
-		-- Stuur knockback-puls naar de eigenaar van de tank
-		Remotes.Get("EffectFX"):FireClient(targetRec.player, {
-			kind = "Knockback",
-			impulse = knockbackVec,
-		})
+		if targetRec.player then
+			Remotes.Get("EffectFX"):FireClient(targetRec.player, {
+				kind = "Knockback",
+				impulse = knockbackVec,
+			})
+		elseif targetRec.isBot then
+			targetRec.botImpulse += knockbackVec
+		end
 	end
 
 	if targetRec.hp <= 0 then
@@ -287,9 +468,13 @@ function TankManager.DamageTank(targetRec: PlayerRecord, damage: number, attacke
 			TankManager.AwardXP(attackerRec, 45)
 		end
 
-		-- Snelle arcade-respawn (2.5 sec)
+		-- Fast arcade respawn (2.5s)
 		task.delay(2.5, function()
-			if targetRec.player.Parent == Players then
+			if targetRec.isBot then
+				if targetRec.botId and botRecords[targetRec.botId] then
+					TankManager.RespawnBot(targetRec)
+				end
+			elseif targetRec.player and targetRec.player.Parent == Players then
 				TankManager.SpawnTank(targetRec.player)
 			end
 		end)
@@ -302,10 +487,14 @@ function TankManager.Init()
 	tanksFolder.Parent = workspace
 
 	syncScores()
+	syncBotCount()
 
 	Players.PlayerAdded:Connect(function(player)
 		local rec: PlayerRecord = {
 			player = player,
+			isBot = false,
+			botId = nil,
+			displayName = player.DisplayName,
 			team = pickBalancedTeam(),
 			loadout = TankConfig.GetDefaultLoadout(),
 			level = 1,
@@ -315,6 +504,7 @@ function TankManager.Init()
 			alive = false,
 			lastFireTime = 0,
 			turretYaw = 0,
+			botImpulse = Vector3.zero,
 			tank = nil,
 		}
 		records[player] = rec
@@ -357,7 +547,7 @@ function TankManager.Init()
 		end
 	end)
 
-	-- Turret aim-synchronisatie zodat andere spelers zien waar je mikt
+	-- Turret aim sync so other players see where you aim
 	Remotes.Get("UpdateAim").OnServerEvent:Connect(function(player, yaw)
 		local rec = records[player]
 		if not rec or not rec.alive or not rec.tank then

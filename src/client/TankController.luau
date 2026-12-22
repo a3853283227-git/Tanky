@@ -1,5 +1,5 @@
 --!strict
--- TankController.luau: Besturing voor alle 5 rompen (Rups, Wallclimber, Zweef-romp, Spring-romp, Rubber-romp), turret-tracking en recoil.
+-- TankController.luau: Snappy camera-relative WASD controls for all 5 hulls, turret tracking, and optional recoil.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -51,6 +51,22 @@ local function safeUnit(vec: Vector3, fallback: Vector3): Vector3
 	return fallback
 end
 
+-- Rotate currentDir toward targetDir around axis (shortest arc, clamped to maxAngle)
+local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis: Vector3, maxAngle: number): Vector3
+	local c = safeUnit(projectOnPlane(currentDir, axis), targetDir)
+	local t = safeUnit(projectOnPlane(targetDir, axis), c)
+	local dot = math.clamp(c:Dot(t), -1, 1)
+	local cross = c:Cross(t)
+	local sinVal = cross:Dot(axis)
+	local signedAngle = math.atan2(sinVal, dot)
+	if math.abs(signedAngle) <= maxAngle then
+		return t
+	end
+	local stepAngle = if signedAngle > 0 then maxAngle else -maxAngle
+	local rot = CFrame.fromAxisAngle(axis, stepAngle)
+	return safeUnit(rot:VectorToWorldSpace(c), t)
+end
+
 function TankController.SetLoadout(loadout: TankConfig.Loadout)
 	currentLoadout = loadout
 end
@@ -76,13 +92,12 @@ function TankController.Init()
 		if input.UserInputType == Enum.UserInputType.MouseButton1 and TankCamera.IsMouseLocked() then
 			isFiring = true
 		elseif input.KeyCode == Enum.KeyCode.Space then
-			-- Spring-romp sprong!
+			-- Spring hull jump
 			local derived = TankConfig.ComputeDerived(currentLoadout)
 			if derived.hull.jumpPower > 0 and activeTank and activeTank.PrimaryPart then
 				local now = os.clock()
 				if now - lastJumpTime >= 1.25 then
 					local chassis = activeTank.PrimaryPart
-					-- Check of we op of vlakbij de grond zijn
 					local params = RaycastParams.new()
 					params.FilterType = Enum.RaycastFilterType.Exclude
 					params.FilterDescendantsInstances = { activeTank }
@@ -138,25 +153,32 @@ function TankController.Step(dt: number)
 	local derived = TankConfig.ComputeDerived(currentLoadout)
 	local hull = derived.hull
 
-	-- Input lezen (alleen wanneer geen tekstveld focus heeft)
-	local throttle = 0
-	local steer = 0
+	-- Read direct 8-way WASD input (not car steering)
+	local moveFwd = 0
+	local moveRight = 0
 	if not UserInputService:GetFocusedTextBox() then
 		if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-			throttle += 1
+			moveFwd += 1
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-			throttle -= 1
-		end
-		if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-			steer += 1
+			moveFwd -= 1
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-			steer -= 1
+			moveRight += 1
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+			moveRight -= 1
 		end
 	end
 
-	-- Raycast setup (negeer eigen tank & projectielen)
+	local hasMoveInput = (moveFwd ~= 0 or moveRight ~= 0)
+
+	-- Compute camera-relative world wish vector on the ground first (used for wall probing too)
+	local camYaw = TankCamera.GetYaw()
+	local camCF = CFrame.Angles(0, camYaw, 0)
+	local groundWish = camCF.LookVector * moveFwd + camCF.RightVector * moveRight
+
+	-- Raycast params (ignore own tank, character, and projectiles)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local ignore: { Instance } = { activeTank }
@@ -170,71 +192,71 @@ function TankController.Step(dt: number)
 	params.FilterDescendantsInstances = ignore
 
 	local curUp = chassis.CFrame.UpVector
-	local curFwd = chassis.CFrame.LookVector
 	local curPos = chassis.Position
 
-	-- 1. SURFACE / WALLCLIMBER / WALL-HOVER DETECTIE
+	-- 1. SURFACE / WALLCLIMBER / WALL-HOVER DETECTION
 	local targetNormal = Vector3.new(0, 1, 0)
 	local clinging = false
 
 	if hull.canWallClimb or hull.canWallHover then
-		-- Check muur direct voor ons (bij Wallclimber) of in beweegrichting (bij Zweef-romp)
-		local probeDir = curFwd
-		if hull.canWallHover then
-			local camYaw = TankCamera.GetYaw()
-			local camCF = CFrame.Angles(0, camYaw, 0)
-			local wish = camCF.LookVector * throttle - camCF.RightVector * steer
-			if wish.Magnitude > 0.1 then
-				probeDir = wish.Unit
-			end
+		local probeDir = if hasMoveInput then safeUnit(groundWish, hullForward) else hullForward
+		if isOnWall and hasMoveInput then
+			local wallUp = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 1, 0))
+			local wallRight = safeUnit(projectOnPlane(camCF.RightVector, surfaceNormal), safeUnit(wallUp:Cross(surfaceNormal), Vector3.new(1, 0, 0)))
+			probeDir = safeUnit(wallUp * moveFwd + wallRight * moveRight, hullForward)
 		end
 
 		local frontRay = workspace:Raycast(curPos, probeDir * 5.2, params)
 		local downRay = workspace:Raycast(curPos, -curUp * 4.8, params)
 
-		if frontRay and (throttle > 0 or (hull.canWallHover and (throttle ~= 0 or steer ~= 0))) then
-			-- Klim of zweef de muur op!
+		if frontRay and hasMoveInput then
 			targetNormal = frontRay.Normal
 			clinging = targetNormal.Y < 0.72
 		elseif downRay then
 			targetNormal = downRay.Normal
 			clinging = targetNormal.Y < 0.72
 		else
-			-- Muur onder ons weggeblazen! Val direct los terug naar rechtop
+			-- Wall destroyed underneath: fall cleanly back upright
 			targetNormal = Vector3.new(0, 1, 0)
 			clinging = false
 		end
 	end
 
 	isOnWall = clinging
-	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(dt * 12, 0, 1)), Vector3.new(0, 1, 0))
+	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(dt * 16, 0, 1)), Vector3.new(0, 1, 0))
 
-	-- 2. HULL ORIENTATIE & BEWEGING
-	local desiredVel = Vector3.zero
-	if hull.canStrafe then
-		-- ZEEF-ROMP: soepel camera-relatief strafen + tegen muren aan zweven
-		local camYaw = TankCamera.GetYaw()
-		local camLook = CFrame.Angles(0, camYaw, 0).LookVector
-		local planeFwd = safeUnit(projectOnPlane(camLook, surfaceNormal), hullForward)
-		local planeRight = safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
-		hullForward = planeFwd
-
-		local moveDir = planeFwd * throttle - planeRight * steer
-		if moveDir.Magnitude > 0.01 then
-			desiredVel = moveDir.Unit * derived.moveSpeed
-		end
+	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT & HULL ROTATION
+	local planeFwd: Vector3
+	local planeRight: Vector3
+	if isOnWall then
+		-- On vertical walls: W = up, S = down, A/D = camera left/right along the wall
+		planeFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 1, 0))
+		planeRight = safeUnit(projectOnPlane(camCF.RightVector, surfaceNormal), safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0)))
 	else
-		-- RUPS / WALLCLIMBER / SPRING / RUBBER: sturen + gas geven
-		local baseFwd = safeUnit(projectOnPlane(hullForward, surfaceNormal), safeUnit(projectOnPlane(curFwd, surfaceNormal), Vector3.new(0, 0, -1)))
-		if steer ~= 0 then
-			local rot = CFrame.fromAxisAngle(surfaceNormal, steer * derived.turnRate * dt)
-			baseFwd = safeUnit(rot:VectorToWorldSpace(baseFwd), baseFwd)
-		end
-		hullForward = baseFwd
-		desiredVel = hullForward * (throttle * derived.moveSpeed)
+		planeFwd = safeUnit(projectOnPlane(camCF.LookVector, surfaceNormal), Vector3.new(0, 0, -1))
+		planeRight = safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
 	end
 
-	-- Rubber-romp muurstuiters!
+	local wishVec = planeFwd * moveFwd + planeRight * moveRight
+	local desiredVel = Vector3.zero
+
+	if wishVec.Magnitude > 0.01 then
+		local wishDir = wishVec.Unit
+		desiredVel = wishDir * derived.moveSpeed
+
+		if hull.canStrafe then
+			-- Hover hull glides instantly in any direction while keeping hull aligned to camera
+			hullForward = rotateTowardOnPlane(hullForward, planeFwd, surfaceNormal, 18 * dt)
+		else
+			-- Other hulls snap crisply toward movement direction so claws/bumpers lead the way
+			local snapTurnSpeed = 12 + derived.turnRate * 1.5
+			hullForward = rotateTowardOnPlane(hullForward, wishDir, surfaceNormal, snapTurnSpeed * dt)
+		end
+	else
+		hullForward = safeUnit(projectOnPlane(hullForward, surfaceNormal), planeFwd)
+	end
+
+	-- Rubber hull wall bounce (with cooldown)
 	if hull.bounceFactor > 0 and desiredVel.Magnitude > 8 and (os.clock() - lastBounceTime) >= 0.25 then
 		local hit = workspace:Raycast(curPos, desiredVel.Unit * 4.5, params)
 		if hit and hit.Normal.Y < 0.5 then
@@ -245,40 +267,39 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	-- Externe impulsen (recoil & knockback) afbouwen
+	-- Decay external impulses (knockback / non-basic recoil)
 	desiredVel += externalImpulse
-	externalImpulse *= math.max(0, 1 - dt * 6.5)
+	externalImpulse *= math.max(0, 1 - dt * 7.5)
 	if externalImpulse.Magnitude < 0.2 then
 		externalImpulse = Vector3.zero
 	end
 
-	-- Zet krachtlimieten: op een muur pakken we volledige 3D-grip + lichte zuigkracht tegen de muur
+	-- High force limits for crisp start/stop arcade feel
 	if isOnWall then
-		linVel.MaxAxesForce = Vector3.new(95000, 95000, 95000)
-		linVel.VectorVelocity = desiredVel - surfaceNormal * 12
+		linVel.MaxAxesForce = Vector3.new(150000, 150000, 150000)
+		linVel.VectorVelocity = desiredVel - surfaceNormal * 14
 	elseif hull.canWallHover then
-		-- Lichte hover-hoogte boven de vloer
 		local ground = workspace:Raycast(curPos, Vector3.new(0, -6, 0), params)
 		local hoverY = 0
 		if ground then
 			local err = 2.6 - ground.Distance
-			hoverY = math.clamp(err * 16, -20, 24)
-			linVel.MaxAxesForce = Vector3.new(85000, 55000, 85000)
+			hoverY = math.clamp(err * 18, -22, 26)
+			linVel.MaxAxesForce = Vector3.new(150000, 65000, 150000)
 		else
-			linVel.MaxAxesForce = Vector3.new(85000, 0, 85000)
+			linVel.MaxAxesForce = Vector3.new(150000, 0, 150000)
 		end
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, hoverY, desiredVel.Z)
 	else
-		linVel.MaxAxesForce = Vector3.new(85000, 0, 85000)
+		linVel.MaxAxesForce = Vector3.new(150000, 0, 150000)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	-- AlignOrientation houdt de romp strak op de grond of op de muur
+	-- Keep hull cleanly aligned to floor or wall surface
 	local rightAxis = safeUnit(hullForward:Cross(surfaceNormal), Vector3.new(1, 0, 0))
 	local orthoFwd = safeUnit(surfaceNormal:Cross(rightAxis), hullForward)
 	alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, rightAxis, surfaceNormal, -orthoFwd)
 
-	-- 3. TURRET MIKKEN NAAR 3D CROSSHAIR
+	-- 3. TURRET AIM TOWARD 3D CROSSHAIR
 	if turretMotor then
 		local aimPos = TankCamera.GetAimPos()
 		local localAim = chassis.CFrame:PointToObjectSpace(aimPos)
@@ -293,7 +314,7 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	-- 4. SCHIETEN + RECOIL IMPULS
+	-- 4. FIRING + OPTIONAL RECOIL (0 recoil on Basic cannon)
 	if isFiring and TankCamera.IsMouseLocked() then
 		local now = os.clock()
 		if now - lastFireTime >= derived.cooldown then
@@ -301,11 +322,12 @@ function TankController.Step(dt: number)
 			local aimPos = TankCamera.GetAimPos()
 			Remotes.Get("Fire"):FireServer(aimPos)
 
-			-- Recoil duwt je eigen tank achteruit (Kracht-stat = vette recoil-boosts!)
-			local fireDir = safeUnit(aimPos - chassis.Position, curFwd)
-			local pushBack = -safeUnit(projectOnPlane(fireDir, surfaceNormal), hullForward) * (derived.recoilImpulse / derived.massScale)
-			externalImpulse += pushBack
-			TankCamera.AddShake(0.2 + currentLoadout.stats.Force * 0.08)
+			if derived.recoilImpulse > 0 then
+				local fireDir = safeUnit(aimPos - chassis.Position, hullForward)
+				local pushBack = -safeUnit(projectOnPlane(fireDir, surfaceNormal), hullForward) * (derived.recoilImpulse / derived.massScale)
+				externalImpulse += pushBack
+				TankCamera.AddShake(0.18 + currentLoadout.stats.Force * 0.06)
+			end
 		end
 	end
 end

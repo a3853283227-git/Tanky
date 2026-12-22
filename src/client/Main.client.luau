@@ -91,7 +91,7 @@ Remotes.Get("EffectFX").OnClientEvent:Connect(function(fx)
 			TankCamera.AddShake(0.35)
 		end
 	elseif kind == "ArenaReset" then
-		LoadoutUI.ShowToast("ARENA RESET — NIEUWE MUREN!", Color3.fromRGB(110, 220, 255))
+		LoadoutUI.ShowToast("ARENA RESET — NEW WALLS!", Color3.fromRGB(110, 220, 255))
 	elseif kind == "LevelUp" then
 		LoadoutUI.ShowToast("LEVEL UP! LVL " .. tostring(fx.level), Color3.fromRGB(255, 218, 72))
 	end

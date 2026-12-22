@@ -1,8 +1,9 @@
 --!strict
--- LoadoutUI.luau: Strakke arcade HUD + [B] Loadout & 15-Statpoints builder (live toepasbaar zonder lobby-wachttijd).
+-- LoadoutUI.luau: Clean English arcade HUD, [B] Loadout & 15-Statpoints builder, and [F4] Creator/Studio Admin Panel.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -28,28 +29,40 @@ local playerState = {
 
 local draftLoadout: TankConfig.Loadout = TankConfig.GetDefaultLoadout()
 local drawerOpen = false
+local adminOpen = false
 
--- UI Referenties
+-- UI references
 local screenGui: ScreenGui
 local blueScoreLbl: TextLabel
 local redScoreLbl: TextLabel
 local timerLbl: TextLabel
 local hpFill: Frame
 local hpText: TextLabel
-local reloadFill: Frame
 local levelLbl: TextLabel
 local xpFill: Frame
-local hintLbl: TextLabel
 local crosshairFrame: Frame
 local toastLbl: TextLabel
 local drawerFrame: Frame
 local pointsRemainingLbl: TextLabel
+local adminFrame: Frame? = nil
+local adminStatusLbl: TextLabel? = nil
+local adminModeBtn: TextButton? = nil
 
 local shapeButtons: { [string]: TextButton } = {}
 local hullButtons: { [string]: TextButton } = {}
 local turretButtons: { [string]: TextButton } = {}
 local statValueLabels: { [string]: TextLabel } = {}
 local statBarFills: { [string]: Frame } = {}
+
+local function isLocalAdmin(): boolean
+	if RunService:IsStudio() then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.User and localPlayer.UserId == game.CreatorId then
+		return true
+	end
+	return false
+end
 
 local function cloneLoadout(src: TankConfig.Loadout): TankConfig.Loadout
 	return {
@@ -105,7 +118,7 @@ local function refreshDrawerVisuals()
 
 	local used = getUsedPoints(draftLoadout.stats)
 	local left = TankConfig.STAT_BUDGET - used
-	pointsRemainingLbl.Text = string.format("Statpoints over: %d / %d", left, TankConfig.STAT_BUDGET)
+	pointsRemainingLbl.Text = string.format("STATPOINTS LEFT: %d / %d", left, TankConfig.STAT_BUDGET)
 
 	for _, entry in ipairs(TankConfig.STAT_ORDER) do
 		local v = (draftLoadout.stats :: any)[entry.id] or 0
@@ -118,15 +131,39 @@ local function refreshDrawerVisuals()
 	end
 end
 
+local function syncOverlayLock()
+	local anyOpen = drawerOpen or adminOpen
+	crosshairFrame.Visible = not anyOpen
+	TankCamera.SetMouseLocked(not anyOpen)
+end
+
 local function setDrawerOpen(open: boolean)
 	drawerOpen = open
+	if open and adminOpen then
+		adminOpen = false
+		if adminFrame then
+			adminFrame.Visible = false
+		end
+	end
 	drawerFrame.Visible = open
-	crosshairFrame.Visible = not open
-	TankCamera.SetMouseLocked(not open)
 	if open then
 		draftLoadout = cloneLoadout(playerState.loadout)
 		refreshDrawerVisuals()
 	end
+	syncOverlayLock()
+end
+
+local function setAdminOpen(open: boolean)
+	if not adminFrame then
+		return
+	end
+	adminOpen = open
+	if open and drawerOpen then
+		drawerOpen = false
+		drawerFrame.Visible = false
+	end
+	adminFrame.Visible = open
+	syncOverlayLock()
 end
 
 function LoadoutUI.ShowToast(text: string, color: Color3?)
@@ -165,11 +202,6 @@ function LoadoutUI.ApplyServerState(data: any)
 
 	levelLbl.Text = string.format("LVL %d", data.level)
 	xpFill.Size = UDim2.fromScale(math.clamp(data.xp / math.max(1, data.xpNeeded), 0, 1), 1)
-
-	local hullDef = TankConfig.HULLS[data.loadout.hull]
-	if hullDef then
-		hintLbl.Text = string.format("%s · %s  |  [B] Loadout  |  [Alt] Muis", hullDef.label, hullDef.desc)
-	end
 end
 
 function LoadoutUI.UpdateHUD()
@@ -181,9 +213,14 @@ function LoadoutUI.UpdateHUD()
 	local rem = ReplicatedStorage:GetAttribute("ArenaResetTimer") :: number? or 300
 	local mins = math.floor(rem / 60)
 	local secs = rem % 60
-	timerLbl.Text = string.format("RESET %d:%02d", mins, secs)
+	timerLbl.Text = string.format("%d:%02d", mins, secs)
 
-	reloadFill.Size = UDim2.fromScale(TankController.GetReloadProgress(), 1)
+	if adminStatusLbl and adminModeBtn then
+		local botCount = ReplicatedStorage:GetAttribute("BotCount") :: number? or 0
+		local mode = ReplicatedStorage:GetAttribute("BotAIMode") :: string? or "Active"
+		adminStatusLbl.Text = string.format("Bots: %d  |  Mode: %s", botCount, mode)
+		adminModeBtn.Text = if mode == "Active" then "Switch AI -> Dummy" else "Switch AI -> Active"
+	end
 end
 
 function LoadoutUI.Init()
@@ -195,10 +232,10 @@ function LoadoutUI.Init()
 	screenGui.IgnoreGuiInset = true
 	screenGui.Parent = playerGui
 
-	-- 1. TOP SCORE + RESET TIMER
+	-- 1. TOP SCORE + TIMER
 	local topBar = Instance.new("Frame")
-	topBar.Size = UDim2.fromOffset(300, 40)
-	topBar.Position = UDim2.new(0.5, -150, 0, 14)
+	topBar.Size = UDim2.fromOffset(260, 40)
+	topBar.Position = UDim2.new(0.5, -130, 0, 14)
 	topBar.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
 	topBar.BackgroundTransparency = 0.15
 	topBar.BorderSizePixel = 0
@@ -207,7 +244,7 @@ function LoadoutUI.Init()
 	makeStroke(topBar, Color3.fromRGB(90, 106, 134))
 
 	blueScoreLbl = Instance.new("TextLabel")
-	blueScoreLbl.Size = UDim2.new(0.28, 0, 1, 0)
+	blueScoreLbl.Size = UDim2.new(0.3, 0, 1, 0)
 	blueScoreLbl.BackgroundTransparency = 1
 	blueScoreLbl.Text = "0"
 	blueScoreLbl.TextColor3 = Color3.fromRGB(82, 174, 255)
@@ -216,18 +253,18 @@ function LoadoutUI.Init()
 	blueScoreLbl.Parent = topBar
 
 	timerLbl = Instance.new("TextLabel")
-	timerLbl.Size = UDim2.new(0.44, 0, 1, 0)
-	timerLbl.Position = UDim2.fromScale(0.28, 0)
+	timerLbl.Size = UDim2.new(0.4, 0, 1, 0)
+	timerLbl.Position = UDim2.fromScale(0.3, 0)
 	timerLbl.BackgroundTransparency = 1
-	timerLbl.Text = "RESET 5:00"
-	timerLbl.TextColor3 = Color3.fromRGB(220, 228, 242)
-	timerLbl.Font = Enum.Font.GothamBold
-	timerLbl.TextSize = 13
+	timerLbl.Text = "5:00"
+	timerLbl.TextColor3 = Color3.fromRGB(232, 238, 248)
+	timerLbl.Font = Enum.Font.GothamBlack
+	timerLbl.TextSize = 16
 	timerLbl.Parent = topBar
 
 	redScoreLbl = Instance.new("TextLabel")
-	redScoreLbl.Size = UDim2.new(0.28, 0, 1, 0)
-	redScoreLbl.Position = UDim2.fromScale(0.72, 0)
+	redScoreLbl.Size = UDim2.new(0.3, 0, 1, 0)
+	redScoreLbl.Position = UDim2.fromScale(0.7, 0)
 	redScoreLbl.BackgroundTransparency = 1
 	redScoreLbl.Text = "0"
 	redScoreLbl.TextColor3 = Color3.fromRGB(255, 98, 106)
@@ -235,7 +272,7 @@ function LoadoutUI.Init()
 	redScoreLbl.TextSize = 20
 	redScoreLbl.Parent = topBar
 
-	-- 2. TOP LEFT: LEVEL + LOADOUT KNOP (onder Roblox topbar)
+	-- 2. TOP LEFT: LEVEL + LOADOUT BUTTON (below Roblox topbar)
 	local topLeft = Instance.new("Frame")
 	topLeft.Size = UDim2.fromOffset(180, 68)
 	topLeft.Position = UDim2.fromOffset(16, 68)
@@ -282,10 +319,10 @@ function LoadoutUI.Init()
 	xpFill.Parent = xpBg
 	makeCorner(xpFill, 4)
 
-	-- 3. BOTTOM HUD: HP + RELOAD + HINT
+	-- 3. BOTTOM HUD: COMPACT HP BAR ONLY
 	local bottomBox = Instance.new("Frame")
-	bottomBox.Size = UDim2.fromOffset(360, 68)
-	bottomBox.Position = UDim2.new(0.5, -180, 1, -84)
+	bottomBox.Size = UDim2.fromOffset(320, 36)
+	bottomBox.Position = UDim2.new(0.5, -160, 1, -52)
 	bottomBox.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
 	bottomBox.BackgroundTransparency = 0.2
 	bottomBox.BorderSizePixel = 0
@@ -294,8 +331,8 @@ function LoadoutUI.Init()
 	makeStroke(bottomBox, Color3.fromRGB(80, 94, 120))
 
 	local hpBg = Instance.new("Frame")
-	hpBg.Size = UDim2.new(1, -24, 0, 20)
-	hpBg.Position = UDim2.fromOffset(12, 10)
+	hpBg.Size = UDim2.new(1, -16, 0, 20)
+	hpBg.Position = UDim2.fromOffset(8, 8)
 	hpBg.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
 	hpBg.BorderSizePixel = 0
 	hpBg.Parent = bottomBox
@@ -316,32 +353,6 @@ function LoadoutUI.Init()
 	hpText.Font = Enum.Font.GothamBold
 	hpText.TextSize = 12
 	hpText.Parent = hpBg
-
-	local reloadBg = Instance.new("Frame")
-	reloadBg.Size = UDim2.new(1, -24, 0, 6)
-	reloadBg.Position = UDim2.fromOffset(12, 34)
-	reloadBg.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
-	reloadBg.BorderSizePixel = 0
-	reloadBg.Parent = bottomBox
-	makeCorner(reloadBg, 3)
-
-	reloadFill = Instance.new("Frame")
-	reloadFill.Size = UDim2.fromScale(1, 1)
-	reloadFill.BackgroundColor3 = Color3.fromRGB(255, 206, 72)
-	reloadFill.BorderSizePixel = 0
-	reloadFill.Parent = reloadBg
-	makeCorner(reloadFill, 3)
-
-	hintLbl = Instance.new("TextLabel")
-	hintLbl.Size = UDim2.new(1, -20, 0, 20)
-	hintLbl.Position = UDim2.fromOffset(10, 44)
-	hintLbl.BackgroundTransparency = 1
-	hintLbl.Text = "[B] Loadout & Stats  |  Klik = Schiet"
-	hintLbl.TextColor3 = Color3.fromRGB(186, 198, 218)
-	hintLbl.Font = Enum.Font.GothamMedium
-	hintLbl.TextSize = 11
-	hintLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	hintLbl.Parent = bottomBox
 
 	-- 4. CROSSHAIR
 	crosshairFrame = Instance.new("Frame")
@@ -461,12 +472,12 @@ function LoadoutUI.Init()
 		end
 	end
 
-	addSectionTitle("TURRET VORM", 1)
+	addSectionTitle("TURRET SHAPE", 1)
 	addButtonGrid(TankConfig.SHAPES, 3, 2, shapeButtons, function(id)
 		draftLoadout.shape = id
 	end)
 
-	addSectionTitle("ROMP (BEWEEGSTIJL)", 3)
+	addSectionTitle("HULL", 3)
 	local hullItems = {}
 	for _, id in ipairs(TankConfig.HULL_ORDER) do
 		table.insert(hullItems, { id = id, label = TankConfig.HULLS[id].label })
@@ -485,7 +496,7 @@ function LoadoutUI.Init()
 		draftLoadout.turret = id
 	end)
 
-	pointsRemainingLbl = addSectionTitle("STATPOINTS OVER: 0 / 15", 7)
+	pointsRemainingLbl = addSectionTitle("STATPOINTS LEFT: 0 / 15", 7)
 
 	-- Stat rows (+/-)
 	for idx, entry in ipairs(TankConfig.STAT_ORDER) do
@@ -581,7 +592,7 @@ function LoadoutUI.Init()
 	applyBtn.Size = UDim2.new(0.62, -16, 0, 38)
 	applyBtn.Position = UDim2.new(0, 14, 1, -48)
 	applyBtn.BackgroundColor3 = Color3.fromRGB(48, 198, 128)
-	applyBtn.Text = "Direct Toepassen"
+	applyBtn.Text = "Apply"
 	applyBtn.TextColor3 = Color3.new(1, 1, 1)
 	applyBtn.Font = Enum.Font.GothamBlack
 	applyBtn.TextSize = 14
@@ -597,7 +608,7 @@ function LoadoutUI.Init()
 	closeBtn.Size = UDim2.new(0.38, -16, 0, 38)
 	closeBtn.Position = UDim2.new(0.62, 6, 1, -48)
 	closeBtn.BackgroundColor3 = Color3.fromRGB(64, 72, 88)
-	closeBtn.Text = "Sluiten [B]"
+	closeBtn.Text = "Close [B]"
 	closeBtn.TextColor3 = Color3.new(1, 1, 1)
 	closeBtn.Font = Enum.Font.GothamBold
 	closeBtn.TextSize = 13
@@ -608,15 +619,96 @@ function LoadoutUI.Init()
 		setDrawerOpen(false)
 	end)
 
-	-- Keybinds: B = Loadout drawer, LeftAlt = vrijgeven muis
+	-- 7. CREATOR / STUDIO ADMIN PANEL ([F4])
+	if isLocalAdmin() then
+		local adminToggle = Instance.new("TextButton")
+		adminToggle.Name = "AdminToggle"
+		adminToggle.Size = UDim2.fromOffset(118, 34)
+		adminToggle.Position = UDim2.new(1, -134, 0, 68)
+		adminToggle.BackgroundColor3 = Color3.fromRGB(224, 146, 44)
+		adminToggle.Text = "[F4] Admin"
+		adminToggle.TextColor3 = Color3.new(1, 1, 1)
+		adminToggle.Font = Enum.Font.GothamBold
+		adminToggle.TextSize = 13
+		adminToggle.BorderSizePixel = 0
+		adminToggle.Parent = screenGui
+		makeCorner(adminToggle, 8)
+		adminToggle.MouseButton1Click:Connect(function()
+			setAdminOpen(not adminOpen)
+		end)
+
+		local panel = Instance.new("Frame")
+		panel.Name = "AdminPanel"
+		panel.Size = UDim2.fromOffset(250, 290)
+		panel.Position = UDim2.new(1, -266, 0, 110)
+		panel.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+		panel.BackgroundTransparency = 0.05
+		panel.BorderSizePixel = 0
+		panel.Visible = false
+		panel.Parent = screenGui
+		makeCorner(panel, 12)
+		makeStroke(panel, Color3.fromRGB(224, 146, 44), 1.5)
+		adminFrame = panel
+
+		local aTitle = Instance.new("TextLabel")
+		aTitle.Size = UDim2.new(1, -24, 0, 26)
+		aTitle.Position = UDim2.fromOffset(12, 10)
+		aTitle.BackgroundTransparency = 1
+		aTitle.Text = "ADMIN SIMULATION"
+		aTitle.TextXAlignment = Enum.TextXAlignment.Left
+		aTitle.TextColor3 = Color3.fromRGB(255, 206, 92)
+		aTitle.Font = Enum.Font.GothamBlack
+		aTitle.TextSize = 14
+		aTitle.Parent = panel
+
+		local aStatus = Instance.new("TextLabel")
+		aStatus.Size = UDim2.new(1, -24, 0, 18)
+		aStatus.Position = UDim2.fromOffset(12, 36)
+		aStatus.BackgroundTransparency = 1
+		aStatus.Text = "Bots: 0  |  Mode: Active"
+		aStatus.TextXAlignment = Enum.TextXAlignment.Left
+		aStatus.TextColor3 = Color3.fromRGB(190, 204, 224)
+		aStatus.Font = Enum.Font.GothamMedium
+		aStatus.TextSize = 12
+		aStatus.Parent = panel
+		adminStatusLbl = aStatus
+
+		local function addAdminBtn(text: string, y: number, color: Color3, actionName: string): TextButton
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.new(1, -24, 0, 34)
+			btn.Position = UDim2.fromOffset(12, y)
+			btn.BackgroundColor3 = color
+			btn.Text = text
+			btn.TextColor3 = Color3.new(1, 1, 1)
+			btn.Font = Enum.Font.GothamBold
+			btn.TextSize = 13
+			btn.BorderSizePixel = 0
+			btn.Parent = panel
+			makeCorner(btn, 7)
+			btn.MouseButton1Click:Connect(function()
+				Remotes.Get("AdminAction"):FireServer(actionName)
+			end)
+			return btn
+		end
+
+		addAdminBtn("+ Spawn Enemy Bot", 64, Color3.fromRGB(220, 72, 82), "SpawnEnemyBot")
+		addAdminBtn("+ Spawn Ally Bot", 106, Color3.fromRGB(56, 152, 245), "SpawnAllyBot")
+		adminModeBtn = addAdminBtn("Switch AI -> Dummy", 148, Color3.fromRGB(118, 86, 210), "ToggleBotMode")
+		addAdminBtn("Clear All Bots", 190, Color3.fromRGB(82, 92, 112), "ClearBots")
+		addAdminBtn("Reset Arena Walls", 232, Color3.fromRGB(48, 178, 124), "ResetWalls")
+	end
+
+	-- Keybinds: B = Loadout drawer, F4 = Admin panel, Alt = unlock/lock mouse
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
 		end
 		if input.KeyCode == Enum.KeyCode.B then
 			setDrawerOpen(not drawerOpen)
+		elseif input.KeyCode == Enum.KeyCode.F4 and adminFrame then
+			setAdminOpen(not adminOpen)
 		elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
-			if not drawerOpen then
+			if not drawerOpen and not adminOpen then
 				TankCamera.SetMouseLocked(not TankCamera.IsMouseLocked())
 			end
 		end

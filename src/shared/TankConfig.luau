@@ -1,5 +1,5 @@
 --!strict
--- TankConfig.luau: Gedeelde definities voor rompen, turrets, vormen, stats en arena.
+-- TankConfig.luau: Shared definitions for hulls, turrets, shapes, stats, and arena.
 
 export type StatMap = {
 	Armor: number,
@@ -22,31 +22,31 @@ local TankConfig = {}
 TankConfig.STAT_BUDGET = 15
 TankConfig.STAT_MIN = 0
 TankConfig.STAT_MAX = 5
-TankConfig.ARENA_RESET_SECONDS = 300 -- 5 minuten map-reset in TvT
+TankConfig.ARENA_RESET_SECONDS = 300 -- 5-minute map reset in TvT
 TankConfig.ARENA_SIZE = 180
 TankConfig.BLOCK_SIZE = 6
-TankConfig.UNLOCK_ALL_FOR_PLAYTEST = true -- Zet op false zodra je echte level-locks wilt forceren
+TankConfig.UNLOCK_ALL_FOR_PLAYTEST = true -- Set to false to enforce level unlocks
 
 TankConfig.STAT_ORDER = {
-	{ id = "Armor", label = "Armor (HP & Massa)" },
-	{ id = "Mobility", label = "Mobiliteit (Snelheid)" },
-	{ id = "BulletSize", label = "Kogelgrootte" },
-	{ id = "Force", label = "Kracht (Recoil & Push)" },
-	{ id = "FireRate", label = "Vuurtempo" },
-	{ id = "Damage", label = "Schade" },
+	{ id = "Armor", label = "Armor (HP & Mass)" },
+	{ id = "Mobility", label = "Mobility (Speed)" },
+	{ id = "BulletSize", label = "Bullet Size" },
+	{ id = "Force", label = "Force (Knockback)" },
+	{ id = "FireRate", label = "Fire Rate" },
+	{ id = "Damage", label = "Damage" },
 }
 
 TankConfig.SHAPES = {
-	{ id = "Dome", label = "Koepel" },
-	{ id = "Cylinder", label = "Cilinder" },
-	{ id = "Box", label = "Blok" },
+	{ id = "Dome", label = "Dome" },
+	{ id = "Cylinder", label = "Cylinder" },
+	{ id = "Box", label = "Box" },
 }
 
 TankConfig.HULLS = {
 	Treads = {
 		id = "Treads",
-		label = "Rups (Basis)",
-		desc = "Allround grip en stabiele besturing.",
+		label = "Treads",
+		desc = "Balanced grip and steady control.",
 		unlockLevel = 1,
 		speedMult = 1.0,
 		turnRate = 2.6,
@@ -60,7 +60,7 @@ TankConfig.HULLS = {
 	Wallclimber = {
 		id = "Wallclimber",
 		label = "Wallclimber",
-		desc = "Klauw-rupsen aan de voorkant: rijdt recht tegen muren op!",
+		desc = "Front claw treads drive straight up walls.",
 		unlockLevel = 1,
 		speedMult = 0.96,
 		turnRate = 2.7,
@@ -73,8 +73,8 @@ TankConfig.HULLS = {
 	},
 	Hover = {
 		id = "Hover",
-		label = "Zweef-romp",
-		desc = "Strafet soepel opzij en kan langs de zijkant van muren zweven.",
+		label = "Hover Hull",
+		desc = "Instant directional glide and wall hovering.",
 		unlockLevel = 2,
 		speedMult = 1.12,
 		turnRate = 3.2,
@@ -87,8 +87,8 @@ TankConfig.HULLS = {
 	},
 	Spring = {
 		id = "Spring",
-		label = "Spring-romp",
-		desc = "Druk op Spatie om over kogels en lage dekking te springen.",
+		label = "Spring Hull",
+		desc = "Press Space to jump over shots and low cover.",
 		unlockLevel = 3,
 		speedMult = 1.02,
 		turnRate = 2.8,
@@ -101,8 +101,8 @@ TankConfig.HULLS = {
 	},
 	Rubber = {
 		id = "Rubber",
-		label = "Rubber-romp",
-		desc = "Stuitert snoeihard van muren en andere tanks af.",
+		label = "Rubber Hull",
+		desc = "Bounces hard off arena walls.",
 		unlockLevel = 4,
 		speedMult = 1.08,
 		turnRate = 3.0,
@@ -120,16 +120,17 @@ TankConfig.HULL_ORDER = { "Treads", "Wallclimber", "Hover", "Spring", "Rubber" }
 TankConfig.TURRETS = {
 	Basic = {
 		id = "Basic",
-		label = "Basis Kanon",
+		label = "Basic Cannon",
 		tier = 1,
 		unlockLevel = 1,
-		desc = "Strak arcade-kanon met gebalanceerde kogel.",
+		desc = "Clean arcade cannon with zero self-recoil.",
 		cooldown = 0.62,
 		damageMult = 1.0,
 		wallDamageMult = 1.0,
 		speed = 135,
 		sizeMult = 1.0,
-		recoilMult = 1.0,
+		knockbackMult = 1.0,
+		selfRecoilMult = 0.0,
 		gravity = 8,
 		bounces = 0,
 		pierceWalls = 0,
@@ -139,16 +140,17 @@ TankConfig.TURRETS = {
 	},
 	Twin = {
 		id = "Twin",
-		label = "Twin Kanon",
+		label = "Twin Cannon",
 		tier = 1,
 		unlockLevel = 1,
-		desc = "Dubbele loop met hoge druk op korte afstand.",
+		desc = "Dual barrels for high close-range pressure.",
 		cooldown = 0.48,
 		damageMult = 0.62,
 		wallDamageMult = 0.7,
 		speed = 130,
 		sizeMult = 0.78,
-		recoilMult = 0.75,
+		knockbackMult = 0.75,
+		selfRecoilMult = 0.45,
 		gravity = 8,
 		bounces = 0,
 		pierceWalls = 0,
@@ -158,16 +160,17 @@ TankConfig.TURRETS = {
 	},
 	Ricochet = {
 		id = "Ricochet",
-		label = "Stuiterkanon",
+		label = "Ricochet Cannon",
 		tier = 2,
 		unlockLevel = 2,
-		desc = "Kaatst tot 3x via muren — sterk zolang de map nog heel is!",
+		desc = "Bounces up to 3 times off walls.",
 		cooldown = 0.72,
 		damageMult = 0.95,
 		wallDamageMult = 0.45,
 		speed = 145,
 		sizeMult = 0.92,
-		recoilMult = 0.9,
+		knockbackMult = 0.9,
+		selfRecoilMult = 0.55,
 		gravity = 2,
 		bounces = 3,
 		pierceWalls = 0,
@@ -177,16 +180,17 @@ TankConfig.TURRETS = {
 	},
 	Drill = {
 		id = "Drill",
-		label = "Boorkanon",
+		label = "Drill Cannon",
 		tier = 2,
 		unlockLevel = 3,
-		desc = "Vreet dwars door 1 muur heen en sloopt dikke dekking.",
+		desc = "Pierces through 1 wall block and shreds heavy cover.",
 		cooldown = 0.95,
 		damageMult = 1.15,
 		wallDamageMult = 2.1,
 		speed = 95,
 		sizeMult = 1.15,
-		recoilMult = 1.25,
+		knockbackMult = 1.25,
+		selfRecoilMult = 0.9,
 		gravity = 4,
 		bounces = 0,
 		pierceWalls = 1,
@@ -196,16 +200,17 @@ TankConfig.TURRETS = {
 	},
 	Mortar = {
 		id = "Mortar",
-		label = "Mortier",
+		label = "Mortar",
 		tier = 3,
 		unlockLevel = 4,
-		desc = "Lobt zware granaten over muren met explosieve sloop-AoE.",
+		desc = "Lobs heavy shells over walls with splash damage.",
 		cooldown = 1.25,
 		damageMult = 1.35,
 		wallDamageMult = 2.4,
 		speed = 105,
 		sizeMult = 1.35,
-		recoilMult = 1.45,
+		knockbackMult = 1.45,
+		selfRecoilMult = 1.15,
 		gravity = 85,
 		bounces = 0,
 		pierceWalls = 0,
@@ -215,16 +220,17 @@ TankConfig.TURRETS = {
 	},
 	Builder = {
 		id = "Builder",
-		label = "Blok-schieter",
+		label = "Block Launcher",
 		tier = 3,
 		unlockLevel = 5,
-		desc = "Plaatst bij inslag een tijdelijk dekking-blok op de map!",
+		desc = "Places a temporary cover block on impact.",
 		cooldown = 1.05,
 		damageMult = 0.75,
 		wallDamageMult = 0.5,
 		speed = 100,
 		sizeMult = 1.25,
-		recoilMult = 0.85,
+		knockbackMult = 0.85,
+		selfRecoilMult = 0.45,
 		gravity = 24,
 		bounces = 0,
 		pierceWalls = 0,
@@ -329,11 +335,11 @@ function TankConfig.ComputeDerived(loadout: Loadout)
 	local st = loadout.stats
 
 	local maxHP = 100 + hull.hpBonus + st.Armor * 24
-	local moveSpeed = (34 + st.Mobility * 5.2 - st.Armor * 1.1) * hull.speedMult
+	local moveSpeed = (36 + st.Mobility * 5.2 - st.Armor * 1.1) * hull.speedMult
 	local turnRate = hull.turnRate + st.Mobility * 0.22
 	local bulletRadius = (0.75 + st.BulletSize * 0.24) * turret.sizeMult
-	local knockback = (28 + st.Force * 14) * turret.recoilMult
-	local recoilImpulse = (12 + st.Force * 10) * turret.recoilMult
+	local knockback = (28 + st.Force * 14) * turret.knockbackMult
+	local recoilImpulse = if turret.selfRecoilMult > 0 then (12 + st.Force * 10) * turret.selfRecoilMult else 0
 	local cooldown = math.max(0.18, turret.cooldown * (1 - st.FireRate * 0.085))
 	local damage = (22 + st.Damage * 7) * turret.damageMult
 	local wallDamage = (28 + st.Damage * 8 + st.Force * 5) * turret.wallDamageMult

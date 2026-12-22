@@ -1,5 +1,5 @@
 --!strict
--- Remotes.luau: Centrale plek voor RemoteEvents tussen client en server.
+-- Remotes.luau: Central RemoteEvents between client and server.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -11,6 +11,7 @@ local REMOTE_NAMES = {
 	"UpdateLoadout",
 	"EffectFX",
 	"PlayerState",
+	"AdminAction",
 }
 
 local Remotes = {}

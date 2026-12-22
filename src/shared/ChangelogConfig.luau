@@ -3,9 +3,19 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.002"
+ChangelogConfig.CurrentVersion = "v0.003"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.003",
+		date = "22-12-2026",
+		notes = {
+			"Switched all tanks to snappy direct camera-relative WASD movement.",
+			"Raised camera crosshair above your character and tuned mouse sensitivity to match Roblox settings.",
+			"Removed self-recoil from the Basic Cannon while keeping enemy knockback.",
+			"Cleaned up the HUD in English (hidden own overhead bar, compact HP bar, clean timer) and added bot simulation controls.",
+		},
+	},
 	{
 		version = "v0.002",
 		date = "22-12-2026",

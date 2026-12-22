@@ -132,6 +132,35 @@ local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, d
 	})
 end
 
+function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vector3)
+	if not rec.alive or not rec.tank then
+		return
+	end
+	if typeof(aimPos) ~= "Vector3" then
+		return
+	end
+
+	local derived = TankConfig.ComputeDerived(rec.loadout)
+	local now = os.clock()
+	if now - rec.lastFireTime < derived.cooldown * 0.88 then
+		return
+	end
+	rec.lastFireTime = now
+
+	for _, muzzle in ipairs(rec.tank.muzzles) do
+		local origin = muzzle.WorldPosition
+		local diff = aimPos - origin
+		local dir = if diff.Magnitude > 1 then diff.Unit else muzzle.WorldCFrame.LookVector
+		spawnProjectile(rec, origin, dir, derived)
+
+		Remotes.Get("EffectFX"):FireAllClients({
+			kind = "MuzzleFlash",
+			position = origin,
+			color = (TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue).shot,
+		})
+	end
+end
+
 function CombatManager.Init()
 	projectilesFolder = Instance.new("Folder")
 	projectilesFolder.Name = "TankyProjectiles"
@@ -139,32 +168,10 @@ function CombatManager.Init()
 
 	Remotes.Get("Fire").OnServerEvent:Connect(function(player, aimPos)
 		local rec = TankManager.GetRecord(player)
-		if not rec or not rec.alive or not rec.tank then
+		if not rec then
 			return
 		end
-		if typeof(aimPos) ~= "Vector3" then
-			return
-		end
-
-		local derived = TankConfig.ComputeDerived(rec.loadout)
-		local now = os.clock()
-		if now - rec.lastFireTime < derived.cooldown * 0.88 then
-			return
-		end
-		rec.lastFireTime = now
-
-		for _, muzzle in ipairs(rec.tank.muzzles) do
-			local origin = muzzle.WorldPosition
-			local diff = aimPos - origin
-			local dir = if diff.Magnitude > 1 then diff.Unit else muzzle.WorldCFrame.LookVector
-			spawnProjectile(rec, origin, dir, derived)
-
-			Remotes.Get("EffectFX"):FireAllClients({
-				kind = "MuzzleFlash",
-				position = origin,
-				color = (TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue).shot,
-			})
-		end
+		CombatManager.FireFromRecord(rec, aimPos)
 	end)
 
 	RunService.Heartbeat:Connect(function(dt)
@@ -188,7 +195,7 @@ function CombatManager.Init()
 			if proj.owner.tank then
 				table.insert(excludeList, proj.owner.tank.model)
 			end
-			if proj.owner.player.Character then
+			if proj.owner.player and proj.owner.player.Character then
 				table.insert(excludeList, proj.owner.player.Character)
 			end
 			params.FilterDescendantsInstances = excludeList

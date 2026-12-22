@@ -90,7 +90,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	linVel.Attachment0 = rootAtt
 	linVel.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
 	linVel.ForceLimitMode = Enum.ForceLimitMode.PerAxis
-	linVel.MaxAxesForce = Vector3.new(80000, 0, 80000)
+	linVel.MaxAxesForce = Vector3.new(150000, 0, 150000)
 	linVel.VectorVelocity = Vector3.zero
 	linVel.Enabled = true
 	linVel.Parent = chassis
@@ -99,8 +99,8 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	alignOri.Name = "HullAlign"
 	alignOri.Attachment0 = rootAtt
 	alignOri.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	alignOri.MaxTorque = 180000
-	alignOri.Responsiveness = 22
+	alignOri.MaxTorque = 360000
+	alignOri.Responsiveness = 48
 	alignOri.CFrame = spawnCFrame.Rotation
 	alignOri.Enabled = true
 	alignOri.Parent = chassis
