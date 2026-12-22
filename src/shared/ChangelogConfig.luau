@@ -3,9 +3,18 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.014"
+ChangelogConfig.CurrentVersion = "v0.015"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.015",
+		date = "22-12-2026",
+		notes = {
+			"Switched default gameplay to Character Mode with procedural running, jumping, and rifle-holding animations.",
+			"Overhauled visuals to a grounded tactical style: concrete, brick, slate, diamond-plate ramps, atmospheric lighting, dust/spark FX, and a sleek dark HUD.",
+			"Replaced arcade cannons with 6 real 3D firearms: Assault Rifle, SMG, Tactical Shotgun, Piercing DMR, Grenade Launcher, and the all-piercing one-shot Giga Sniper (which blasts you off the map!).",
+		},
+	},
 	{
 		version = "v0.014",
 		date = "22-12-2026",

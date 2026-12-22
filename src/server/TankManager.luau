@@ -3,6 +3,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local TankConfig = require(Shared.TankConfig)
@@ -36,7 +37,7 @@ local botRecords: { [string]: PlayerRecord } = {}
 local botCounter = 0
 local tanksFolder: Folder
 local teamScores = { Blue = 0, Red = 0 }
-local entityMode = "Tank" -- "Tank" | "Character"
+local entityMode = "Character" -- Default: Grounded Character Shooter ("Character" | "Tank")
 
 local function syncScores()
 	ReplicatedStorage:SetAttribute("BlueScore", teamScores.Blue)
@@ -152,16 +153,17 @@ local function attachBotCommander(built: TankBuilder.BuiltTank, teamName: string
 	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
 
 	if built.entityMode == "Character" then
-		-- Upright arcade Roblox-style bot character standing on the arena floor
+		-- Grounded upright tactical bot soldier
 		local pivotCF = built.turretPivot.CFrame
 		local parts = {
-			{ name = "BotLeftLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(-0.48, -1.9, 0), col = Color3.fromRGB(46, 52, 66) },
-			{ name = "BotRightLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(0.48, -1.9, 0), col = Color3.fromRGB(46, 52, 66) },
-			{ name = "BotTorso", size = Vector3.new(1.9, 2.0, 1.0), cf = pivotCF * CFrame.new(0, 0.1, 0), col = palette.primary },
-			{ name = "BotLeftArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(-1.35, 0.1, 0), col = palette.secondary },
-			{ name = "BotRightArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(1.35, 0.15, -0.35), col = palette.secondary },
-			{ name = "BotHead", size = Vector3.new(1.3, 1.3, 1.3), cf = pivotCF * CFrame.new(0, 1.8, 0), col = Color3.fromRGB(235, 240, 248) },
-			{ name = "BotVisor", size = Vector3.new(1.05, 0.36, 0.25), cf = pivotCF * CFrame.new(0, 1.85, -0.6), col = palette.shot, mat = Enum.Material.Neon },
+			{ name = "BotLeftLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(-0.48, -1.9, 0), col = Color3.fromRGB(48, 52, 56), mat = Enum.Material.Fabric },
+			{ name = "BotRightLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(0.48, -1.9, 0), col = Color3.fromRGB(48, 52, 56), mat = Enum.Material.Fabric },
+			{ name = "BotTorso", size = Vector3.new(1.9, 2.0, 1.0), cf = pivotCF * CFrame.new(0, 0.1, 0), col = palette.primary, mat = Enum.Material.Fabric },
+			{ name = "BotLeftArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(-1.35, 0.1, 0), col = palette.secondary, mat = Enum.Material.Fabric },
+			{ name = "BotRightArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(1.35, 0.15, -0.35), col = palette.secondary, mat = Enum.Material.Fabric },
+			{ name = "BotHead", size = Vector3.new(1.3, 1.3, 1.3), cf = pivotCF * CFrame.new(0, 1.8, 0), col = Color3.fromRGB(196, 178, 158), mat = Enum.Material.SmoothPlastic },
+			{ name = "BotHelmet", size = Vector3.new(1.42, 0.65, 1.42), cf = pivotCF * CFrame.new(0, 2.25, 0), col = palette.secondary, mat = Enum.Material.Metal },
+			{ name = "BotVisor", size = Vector3.new(1.1, 0.3, 0.2), cf = pivotCF * CFrame.new(0, 1.88, -0.62), col = Color3.fromRGB(36, 42, 48), mat = Enum.Material.Glass },
 		}
 		for _, spec in ipairs(parts) do
 			local p = Instance.new("Part")
@@ -361,7 +363,7 @@ function TankManager.SpawnBot(teamName: string, customLoadout: TankConfig.Loadou
 	local botId = "Bot_" .. tostring(botCounter)
 	local shapes = { "Dome", "Cylinder", "Box" }
 	local hulls = { "Treads", "Wallclimber", "Hover", "Spring", "Rubber" }
-	local turrets = { "Basic", "Twin", "Ricochet", "Drill" }
+	local turrets = { "AssaultRifle", "SMG", "Shotgun", "PiercingDMR" }
 
 	local loadout = customLoadout or {
 		shape = shapes[math.random(1, #shapes)],
@@ -582,6 +584,44 @@ function TankManager.SetEntityMode(newMode: string)
 	end
 end
 
+function TankManager.TriggerGigaLaunch(rec: PlayerRecord, backDir: Vector3)
+	if not rec.alive or not rec.tank then
+		return
+	end
+	local model = rec.tank.model
+	if model:GetAttribute("GigaLaunched") == true then
+		return
+	end
+	model:SetAttribute("GigaLaunched", true)
+
+	-- Disable collision cylinder so even with back flat against a wall, recoil blasts you off the map
+	local col = model:FindFirstChild("CollisionCylinder")
+	if col and col:IsA("BasePart") then
+		col.CanCollide = false
+	end
+
+	local flatBack = Vector3.new(backDir.X, 0, backDir.Z)
+	local launchDir = if flatBack.Magnitude > 0.05 then flatBack.Unit else Vector3.new(0, 0, 1)
+	local launchVel = launchDir * 290 + Vector3.new(0, 135, 0)
+
+	if rec.player then
+		Remotes.Get("EffectFX"):FireClient(rec.player, {
+			kind = "GigaLaunch",
+			velocity = launchVel,
+		})
+	else
+		rec.botImpulse += launchVel
+	end
+
+	-- Guaranteed ring-out death after dramatic flight off the arena
+	local launchedModel = model
+	task.delay(1.45, function()
+		if rec.alive and rec.tank and rec.tank.model == launchedModel then
+			TankManager.DamageTank(rec, 99999, nil, rec.tank.chassis.Position, nil)
+		end
+	end)
+end
+
 function TankManager.Init()
 	tanksFolder = Instance.new("Folder")
 	tanksFolder.Name = "TankyTanks"
@@ -590,6 +630,25 @@ function TankManager.Init()
 	ReplicatedStorage:SetAttribute("EntityMode", entityMode)
 	syncScores()
 	syncBotCount()
+
+	-- Out-of-bounds killzone watchdog (kills anyone launched off the arena or below the map)
+	local oobLimit = TankConfig.ARENA_SIZE * 0.5 + 24
+	local oobAccum = 0
+	RunService.Heartbeat:Connect(function(dt)
+		oobAccum += dt
+		if oobAccum < 0.12 then
+			return
+		end
+		oobAccum = 0
+		for _, rec in ipairs(TankManager.GetAllRecords()) do
+			if rec.alive and rec.tank then
+				local p = rec.tank.chassis.Position
+				if math.abs(p.X) > oobLimit or math.abs(p.Z) > oobLimit or p.Y < -14 then
+					TankManager.DamageTank(rec, 99999, nil, p, nil)
+				end
+			end
+		end
+	end)
 
 	Players.PlayerAdded:Connect(function(player)
 		local rec: PlayerRecord = {

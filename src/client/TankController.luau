@@ -1,5 +1,5 @@
 --!strict
--- TankController.luau: Snappy camera-relative WASD, fixed cylinder collision alignment, and 60 FPS client-rendered turrets & hulls.
+-- TankController.luau: Snappy camera-relative WASD, smooth ramps, full jumping, procedural R15/R6 run & jump animations, Giga Sniper launch, and 60 FPS client-rendered aiming.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -27,8 +27,10 @@ local lastJumpTime = 0
 local airJumpsLeft = 0
 local lastBounceTime = 0
 local externalImpulse = Vector3.zero
+local gigaLaunched = false
+local walkCycle = 0
 
--- Smooth client-side interpolation cache for remote tanks & bots
+-- Smooth client-side interpolation cache for remote characters/tanks & bots
 local remoteYaws: { [Model]: { turret: number, hull: number } } = {}
 
 local function getMyTank(): Model?
@@ -60,7 +62,6 @@ local function lerpAngle(a: number, b: number, alpha: number): number
 	return a + diff * alpha
 end
 
--- Rotate currentDir toward targetDir around axis (shortest arc, clamped to maxAngle)
 local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis: Vector3, maxAngle: number): Vector3
 	local c = safeUnit(projectOnPlane(currentDir, axis), targetDir)
 	local t = safeUnit(projectOnPlane(targetDir, axis), c)
@@ -76,7 +77,62 @@ local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis
 	return safeUnit(rot:VectorToWorldSpace(c), t)
 end
 
--- Smoothly render all other players' and bots' turrets & hulls on the client at 60 FPS
+-- Procedural R15 & R6 running, jumping, and rifle-holding animation via Motor6D.Transform (zero asset uploads)
+local function animateCharacter(dt: number, horizSpeed: number, isGrounded: boolean, vertVel: number)
+	local char = localPlayer.Character
+	if not char then
+		return
+	end
+
+	local isMoving = horizSpeed > 1.2
+	if isMoving and isGrounded then
+		walkCycle += dt * math.clamp(horizSpeed * 0.48, 6, 18)
+	else
+		walkCycle += dt * 2
+	end
+
+	local stride = if isGrounded and isMoving then math.sin(walkCycle) * 0.72 else 0
+	local kneeL = if isGrounded and isMoving then math.max(0, -math.cos(walkCycle)) * 0.55 else 0
+	local kneeR = if isGrounded and isMoving then math.max(0, math.cos(walkCycle)) * 0.55 else 0
+	local airHipL = if not isGrounded then (if vertVel > 0 then 0.52 else 0.25) else 0
+	local airHipR = if not isGrounded then (if vertVel > 0 then -0.35 else -0.18) else 0
+	local airKnee = if not isGrounded then 0.45 else 0
+
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("Motor6D") then
+			local n = desc.Name
+			-- R15 joints
+			if n == "LeftHip" then
+				desc.Transform = CFrame.Angles(stride + airHipL, 0, 0)
+			elseif n == "RightHip" then
+				desc.Transform = CFrame.Angles(-stride + airHipR, 0, 0)
+			elseif n == "LeftKnee" then
+				desc.Transform = CFrame.Angles(-(kneeL + airKnee), 0, 0)
+			elseif n == "RightKnee" then
+				desc.Transform = CFrame.Angles(-(kneeR + airKnee * 0.6), 0, 0)
+			elseif n == "RightShoulder" then
+				-- Hold rifle cleanly forward
+				desc.Transform = CFrame.Angles(math.rad(72), 0, math.rad(-6))
+			elseif n == "RightElbow" then
+				desc.Transform = CFrame.Angles(math.rad(14), 0, 0)
+			elseif n == "LeftShoulder" then
+				local armSwing = if isGrounded and isMoving then -stride * 0.55 else 0.12
+				desc.Transform = CFrame.Angles(armSwing, 0, 0)
+			-- R6 joints
+			elseif n == "Left Hip" then
+				desc.Transform = CFrame.Angles(0, 0, -(stride + airHipL))
+			elseif n == "Right Hip" then
+				desc.Transform = CFrame.Angles(0, 0, (-stride + airHipR))
+			elseif n == "Right Shoulder" then
+				desc.Transform = CFrame.Angles(0, 0, math.rad(74))
+			elseif n == "Left Shoulder" then
+				local armSwing = if isGrounded and isMoving then stride * 0.5 else 0
+				desc.Transform = CFrame.Angles(0, 0, armSwing)
+			end
+		end
+	end
+end
+
 local function renderRemoteTanks(dt: number, myTank: Model?)
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 	if not tanksFolder then
@@ -112,7 +168,6 @@ local function renderRemoteTanks(dt: number, myTank: Model?)
 		end
 	end
 
-	-- Cleanup stale cache entries
 	for model in pairs(remoteYaws) do
 		if not model.Parent then
 			remoteYaws[model] = nil
@@ -137,8 +192,36 @@ function TankController.ApplyExternalImpulse(impulse: Vector3)
 	externalImpulse += impulse
 end
 
-local function tryJump(isPressEvent: boolean)
+-- Giga Sniper kamikaze recoil launch: blasts you sky-high backwards right off the map even through walls behind you!
+function TankController.TriggerGigaLaunch(launchVel: Vector3)
 	if not activeTank or not activeTank.PrimaryPart then
+		return
+	end
+	gigaLaunched = true
+	isOnWall = false
+
+	local chassis = activeTank.PrimaryPart
+	local linVel = chassis:FindFirstChild("DriveVelocity") :: LinearVelocity?
+	local alignOri = chassis:FindFirstChild("HullAlign") :: AlignOrientation?
+	if linVel then
+		linVel.Enabled = false
+	end
+	if alignOri then
+		alignOri.Enabled = false
+	end
+
+	local col = activeTank:FindFirstChild("CollisionCylinder")
+	if col and col:IsA("BasePart") then
+		col.CanCollide = false
+	end
+
+	chassis.AssemblyLinearVelocity = launchVel
+	chassis.AssemblyAngularVelocity = Vector3.new(10, 7, -9)
+	TankCamera.AddShake(1.5)
+end
+
+local function tryJump(isPressEvent: boolean)
+	if gigaLaunched or not activeTank or not activeTank.PrimaryPart then
 		return
 	end
 	if UserInputService:GetFocusedTextBox() then
@@ -150,7 +233,6 @@ local function tryJump(isPressEvent: boolean)
 	local isCharacterMode = activeTank:GetAttribute("EntityMode") == "Character"
 	local now = os.clock()
 
-	-- Build ground check params
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local ignore: { Instance } = { activeTank }
@@ -180,7 +262,6 @@ local function tryJump(isPressEvent: boolean)
 				chassis.AssemblyLinearVelocity.Z
 			)
 		elseif isOnWall then
-			-- Wall-kick off vertical surfaces cleanly
 			local wallNormal = surfaceNormal
 			lastJumpTime = now
 			isOnWall = false
@@ -192,7 +273,6 @@ local function tryJump(isPressEvent: boolean)
 				chassis.AssemblyLinearVelocity.Z
 			)
 		elseif isPressEvent and airJumpsLeft > 0 then
-			-- Mid-air double-jump for Spring style in Character Mode
 			lastJumpTime = now
 			airJumpsLeft -= 1
 			chassis.AssemblyLinearVelocity = Vector3.new(
@@ -200,10 +280,9 @@ local function tryJump(isPressEvent: boolean)
 				jumpVel * 0.95,
 				chassis.AssemblyLinearVelocity.Z
 			)
-			TankCamera.AddShake(0.18)
+			TankCamera.AddShake(0.14)
 		end
 	else
-		-- Tank mode: Spring hull jump
 		if derived.hull.jumpPower > 0 and (now - lastJumpTime) >= 1.25 and groundHit then
 			lastJumpTime = now
 			chassis.AssemblyLinearVelocity = Vector3.new(
@@ -211,7 +290,7 @@ local function tryJump(isPressEvent: boolean)
 				derived.hull.jumpPower,
 				chassis.AssemblyLinearVelocity.Z
 			)
-			TankCamera.AddShake(0.25)
+			TankCamera.AddShake(0.2)
 		end
 	end
 end
@@ -240,6 +319,7 @@ function TankController.Step(dt: number)
 	if tank ~= activeTank then
 		activeTank = tank
 		isOnWall = false
+		gigaLaunched = false
 		surfaceNormal = Vector3.new(0, 1, 0)
 		externalImpulse = Vector3.zero
 		if tank then
@@ -249,12 +329,15 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	-- Always render other players' & bots' turrets/hulls smoothly at 60 FPS
 	renderRemoteTanks(dt, activeTank)
-
 	TankCamera.Update(dt, activeTank)
 
 	if not activeTank or not activeTank.PrimaryPart then
+		return
+	end
+
+	-- While mid-flight from Giga Sniper recoil, let physics tumble you cleanly off the map
+	if gigaLaunched or activeTank:GetAttribute("GigaLaunched") == true then
 		return
 	end
 
@@ -272,7 +355,6 @@ function TankController.Step(dt: number)
 	local speedMult = (ReplicatedStorage:GetAttribute("GlobalSpeedMult") :: number?) or 1.0
 	local effectiveSpeed = derived.moveSpeed * speedMult
 
-	-- Read direct 8-way WASD input
 	local moveFwd = 0
 	local moveRight = 0
 	if not UserInputService:GetFocusedTextBox() then
@@ -317,6 +399,7 @@ function TankController.Step(dt: number)
 	local onRamp = false
 
 	local downRay = workspace:Raycast(curPos, -curUp * 4.8, params)
+	local isGrounded = (downRay ~= nil and downRay.Distance <= 2.9)
 	if downRay and downRay.Normal.Y >= 0.72 then
 		targetNormal = downRay.Normal
 		onRamp = (downRay.Normal.Y < 0.995)
@@ -332,7 +415,6 @@ function TankController.Step(dt: number)
 
 		local frontRay = workspace:Raycast(curPos, probeDir * 5.2, params)
 
-		-- Only enter wall-cling mode on steep vertical walls (Normal.Y < 0.72), never on walkable ramps
 		if frontRay and frontRay.Normal.Y < 0.72 and hasMoveInput then
 			targetNormal = frontRay.Normal
 			clinging = true
@@ -351,7 +433,7 @@ function TankController.Step(dt: number)
 	isOnWall = clinging
 	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(dt * 16, 0, 1)), Vector3.new(0, 1, 0))
 
-	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT & DECOUPLED HULL VISUAL ROTATION
+	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT & HULL VISUAL ROTATION
 	local planeFwd: Vector3
 	local planeRight: Vector3
 	if isOnWall then
@@ -379,14 +461,13 @@ function TankController.Step(dt: number)
 		hullForward = safeUnit(projectOnPlane(hullForward, surfaceNormal), planeFwd)
 	end
 
-	-- Rubber hull wall bounce (with cooldown)
 	if hull.bounceFactor > 0 and desiredVel.Magnitude > 6 and (os.clock() - lastBounceTime) >= 0.25 then
 		local hit = workspace:Raycast(curPos, desiredVel.Unit * 4.5, params)
 		if hit and hit.Normal.Y < 0.5 then
 			lastBounceTime = os.clock()
 			local reflected = desiredVel - 2 * desiredVel:Dot(hit.Normal) * hit.Normal
 			externalImpulse += reflected.Unit * (effectiveSpeed * hull.bounceFactor)
-			TankCamera.AddShake(0.35)
+			TankCamera.AddShake(0.28)
 		end
 	end
 
@@ -396,8 +477,8 @@ function TankController.Step(dt: number)
 		externalImpulse = Vector3.zero
 	end
 
-	-- Allow holding Space to auto-hop smoothly upon landing in Character Mode
-	if activeTank:GetAttribute("EntityMode") == "Character" and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+	local isCharacterMode = activeTank:GetAttribute("EntityMode") == "Character"
+	if isCharacterMode and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
 		tryJump(false)
 	end
 
@@ -407,7 +488,6 @@ function TankController.Step(dt: number)
 		linVel.MaxAxesForce = Vector3.new(150000, 150000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 14
 	elseif onRamp and not justJumped then
-		-- Hug ramp slope smoothly up and down without snagging or launching off edges
 		linVel.MaxAxesForce = Vector3.new(150000, 95000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 6
 	elseif hull.canWallHover and not justJumped then
@@ -426,11 +506,9 @@ function TankController.Step(dt: number)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	-- Keep fixed circular cylinder collider non-yaw-spinning (smoothly tilts onto ramps & vertical walls)
 	if surfaceNormal.Y > 0.995 then
 		alignOri.CFrame = CFrame.identity
 	elseif surfaceNormal.Y >= 0.72 then
-		-- Walkable ramp: project world -Z onto slope so zero yaw twist happens across floor <-> ramp <-> plateau
 		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 0, -1), surfaceNormal), Vector3.new(0, 0, -1))
 		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
 		local orthoFwd = safeUnit(surfaceNormal:Cross(baseRight), baseFwd)
@@ -442,14 +520,20 @@ function TankController.Step(dt: number)
 		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, baseRight, surfaceNormal, -orthoFwd)
 	end
 
-	-- Rotate visual hull cleanly via HullMotor (does NOT affect collision cylinder!)
 	local localHullFwd = chassis.CFrame:VectorToObjectSpace(hullForward)
 	local hullYaw = math.atan2(-localHullFwd.X, -localHullFwd.Z)
 	if hullMotor then
 		hullMotor.C0 = CFrame.Angles(0, hullYaw, 0)
 	end
 
-	-- 3. 100% CLIENT-RENDERED TURRET AIM TOWARD 3D CROSSHAIR
+	-- Animate character running, jumping & rifle hold in Character Mode
+	if isCharacterMode then
+		local curVel = chassis.AssemblyLinearVelocity
+		local horizSpeed = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
+		animateCharacter(dt, horizSpeed, isGrounded or isOnWall, curVel.Y)
+	end
+
+	-- 3. 100% CLIENT-RENDERED AIM TOWARD 3D CROSSHAIR
 	if turretMotor then
 		local aimPos = TankCamera.GetAimPos()
 		local localAim = chassis.CFrame:PointToObjectSpace(aimPos)
@@ -464,7 +548,7 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	-- 4. FIRING + OPTIONAL RECOIL (0 recoil on Basic cannon)
+	-- 4. FIRING + RECOIL (0 recoil on Assault Rifle; Giga Sniper blasts you off the map!)
 	if isFiring and TankCamera.IsGameplayActive() then
 		local now = os.clock()
 		if now - lastFireTime >= derived.cooldown then
@@ -472,11 +556,16 @@ function TankController.Step(dt: number)
 			local aimPos = TankCamera.GetAimPos()
 			Remotes.Get("Fire"):FireServer(aimPos)
 
-			if derived.recoilImpulse > 0 then
+			if derived.turret.selfLaunchOffMap then
+				local fireDir = safeUnit(aimPos - chassis.Position, hullForward)
+				local flatBack = Vector3.new(-fireDir.X, 0, -fireDir.Z)
+				local launchDir = if flatBack.Magnitude > 0.05 then flatBack.Unit else Vector3.new(0, 0, 1)
+				TankController.TriggerGigaLaunch(launchDir * 290 + Vector3.new(0, 135, 0))
+			elseif derived.recoilImpulse > 0 then
 				local fireDir = safeUnit(aimPos - chassis.Position, hullForward)
 				local pushBack = -safeUnit(projectOnPlane(fireDir, surfaceNormal), hullForward) * (derived.recoilImpulse / derived.massScale)
 				externalImpulse += pushBack
-				TankCamera.AddShake(0.18 + currentLoadout.stats.Force * 0.06)
+				TankCamera.AddShake(0.14 + currentLoadout.stats.Force * 0.04)
 			end
 		end
 	end

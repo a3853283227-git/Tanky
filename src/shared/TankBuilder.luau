@@ -1,13 +1,16 @@
 --!strict
--- TankBuilder.luau: Builds a clean arcade 3D tank with a fixed circular cylinder collisionbox, decoupled HullMotor, and client-rendered TurretMotor.
+-- TankBuilder.luau: Builds grounded Character loadouts with detailed 3D firearms (Assault Rifle, SMG, Shotgun, Piercing DMR, Grenade Launcher, Giga Sniper) plus optional Tank Mode.
 
 local TankConfig = require(script.Parent.TankConfig)
 
 local TankBuilder = {}
 
-local DARK_METAL = Color3.fromRGB(58, 66, 78)
-local DARK_RIM = Color3.fromRGB(40, 46, 56)
-local BARREL_COLOR = Color3.fromRGB(165, 174, 188)
+local GUNMETAL = Color3.fromRGB(46, 50, 56)
+local DARK_STEEL = Color3.fromRGB(32, 35, 40)
+local POLYMER = Color3.fromRGB(60, 62, 66)
+local BARREL_STEEL = Color3.fromRGB(76, 82, 90)
+local WOOD_GRIP = Color3.fromRGB(108, 76, 54)
+local OPTIC_LENS = Color3.fromRGB(110, 148, 178)
 
 local function makePart(props: {
 	name: string,
@@ -27,7 +30,7 @@ local function makePart(props: {
 	p.CFrame = props.cframe
 	p.Color = props.color
 	p.Shape = props.shape or Enum.PartType.Block
-	p.Material = props.material or Enum.Material.SmoothPlastic
+	p.Material = props.material or Enum.Material.Metal
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.CanCollide = if props.canCollide ~= nil then props.canCollide else false
@@ -45,6 +48,96 @@ local function weld(part0: BasePart, part1: BasePart)
 	w.Parent = part0
 end
 
+-- Builds a grounded multi-part 3D firearm welded cleanly to turretPivot in right-hand tactical aim position
+local function buildFirearm(weaponId: string, turretPivot: Part, turretCF: CFrame, palette: any, model: Model): { Attachment }
+	local muzzles: { Attachment } = {}
+	local gunOrigin = turretCF * CFrame.new(1.35, 0.32, -0.85)
+
+	local function addGunPart(name: string, size: Vector3, offset: CFrame, color: Color3, mat: Enum.Material?, shape: Enum.PartType?)
+		local p = makePart({
+			name = name,
+			size = size,
+			cframe = gunOrigin * offset,
+			color = color,
+			material = mat or Enum.Material.Metal,
+			shape = shape,
+			parent = model,
+		})
+		weld(turretPivot, p)
+		return p
+	end
+
+	local function addMuzzle(zForward: number, yOffset: number?)
+		local att = Instance.new("Attachment")
+		att.Name = "Muzzle"
+		att.Parent = turretPivot
+		att.WorldCFrame = gunOrigin * CFrame.new(0, yOffset or 0.08, -zForward)
+		table.insert(muzzles, att)
+	end
+
+	if weaponId == "SMG" then
+		-- Compact tactical SMG: receiver, short rail, suppressor, extended stick magazine, foregrip
+		addGunPart("Receiver", Vector3.new(0.32, 0.42, 1.45), CFrame.new(0, 0, -0.2), GUNMETAL, Enum.Material.Metal)
+		addGunPart("Stock", Vector3.new(0.24, 0.34, 0.7), CFrame.new(0, -0.04, 0.8), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("PistolGrip", Vector3.new(0.24, 0.5, 0.28), CFrame.new(0, -0.36, 0.25) * CFrame.Angles(math.rad(16), 0, 0), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("StickMag", Vector3.new(0.2, 0.88, 0.24), CFrame.new(0, -0.52, -0.45) * CFrame.Angles(math.rad(-10), 0, 0), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("Barrel", Vector3.new(0.85, 0.2, 0.2), CFrame.new(0, 0.06, -1.25) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("ReflexSight", Vector3.new(0.22, 0.2, 0.35), CFrame.new(0, 0.3, -0.15), DARK_STEEL, Enum.Material.Metal)
+		addMuzzle(1.75, 0.06)
+	elseif weaponId == "Shotgun" then
+		-- Tactical pump-action shotgun: wooden/polymer stock, dual tube barrel + under-tube, pump forend
+		addGunPart("Receiver", Vector3.new(0.34, 0.44, 1.35), CFrame.new(0, 0, -0.1), GUNMETAL, Enum.Material.Metal)
+		addGunPart("Stock", Vector3.new(0.28, 0.44, 1.15), CFrame.new(0, -0.12, 1.05) * CFrame.Angles(math.rad(-10), 0, 0), WOOD_GRIP, Enum.Material.Wood)
+		addGunPart("TopBarrel", Vector3.new(2.15, 0.2, 0.2), CFrame.new(0, 0.12, -1.75) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("MagTube", Vector3.new(1.85, 0.18, 0.18), CFrame.new(0, -0.06, -1.6) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("PumpGrip", Vector3.new(0.36, 0.28, 0.95), CFrame.new(0, -0.1, -1.45), WOOD_GRIP, Enum.Material.Wood)
+		addMuzzle(2.9, 0.12)
+	elseif weaponId == "PiercingDMR" then
+		-- Precision marksman rifle: long barrel, vented handguard, straight mag, mid-range optic
+		addGunPart("Receiver", Vector3.new(0.32, 0.44, 1.65), CFrame.new(0, 0, -0.15), GUNMETAL, Enum.Material.Metal)
+		addGunPart("Stock", Vector3.new(0.26, 0.44, 1.1), CFrame.new(0, -0.04, 1.15), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("Handguard", Vector3.new(0.3, 0.32, 1.45), CFrame.new(0, 0.04, -1.65), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("Barrel", Vector3.new(1.5, 0.16, 0.16), CFrame.new(0, 0.06, -3.05) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("BoxMag", Vector3.new(0.22, 0.58, 0.42), CFrame.new(0, -0.44, -0.45), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("ScopeBody", Vector3.new(1.2, 0.28, 0.28), CFrame.new(0, 0.38, -0.25) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("ScopeLens", Vector3.new(0.08, 0.24, 0.24), CFrame.new(0, 0.38, -0.86) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
+		addMuzzle(3.9, 0.06)
+	elseif weaponId == "GrenadeLauncher" then
+		-- Heavy rotary drum grenade launcher
+		addGunPart("Frame", Vector3.new(0.42, 0.48, 1.35), CFrame.new(0, 0.04, -0.1), GUNMETAL, Enum.Material.Metal)
+		addGunPart("Stock", Vector3.new(0.28, 0.46, 1.05), CFrame.new(0, -0.06, 1.05), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("Drum", Vector3.new(0.75, 0.92, 0.92), CFrame.new(0, -0.08, -0.65) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("LauncherBarrel", Vector3.new(1.45, 0.48, 0.48), CFrame.new(0, 0.1, -1.65) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("MuzzleCollar", Vector3.new(0.22, 0.56, 0.56), CFrame.new(0, 0.1, -2.35) * CFrame.Angles(0, math.rad(90), 0), palette.accent, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addMuzzle(2.55, 0.1)
+	elseif weaponId == "GigaSniper" then
+		-- MASSIVE Anti-Materiel Giga Sniper: huge steel chassis, 5.5-stud heavy barrel, chunky rectangular muzzle brake, oversized scope & bipod
+		addGunPart("HeavyReceiver", Vector3.new(0.48, 0.62, 2.2), CFrame.new(0, 0.04, -0.35), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("HeavyStock", Vector3.new(0.36, 0.58, 1.45), CFrame.new(0, -0.06, 1.4), POLYMER, Enum.Material.Metal)
+		addGunPart("HeavyMag", Vector3.new(0.34, 0.78, 0.68), CFrame.new(0, -0.54, -0.55), GUNMETAL, Enum.Material.Metal)
+		addGunPart("FlutedBarrel", Vector3.new(4.6, 0.28, 0.28), CFrame.new(0, 0.12, -3.7) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("MuzzleBrake", Vector3.new(0.68, 0.46, 0.95), CFrame.new(0, 0.12, -6.25), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("BrakeStripe", Vector3.new(0.7, 0.14, 0.22), CFrame.new(0, 0.12, -6.05), Color3.fromRGB(196, 118, 42), Enum.Material.Metal)
+		addGunPart("MegaScope", Vector3.new(1.85, 0.42, 0.42), CFrame.new(0, 0.56, -0.45) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("MegaScopeLens", Vector3.new(0.1, 0.36, 0.36), CFrame.new(0, 0.56, -1.38) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
+		-- Folded bipod under barrel
+		addGunPart("BipodL", Vector3.new(0.12, 0.12, 1.15), CFrame.new(-0.26, -0.18, -2.5), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("BipodR", Vector3.new(0.12, 0.12, 1.15), CFrame.new(0.26, -0.18, -2.5), DARK_STEEL, Enum.Material.Metal)
+		addMuzzle(6.85, 0.12)
+	else -- AssaultRifle (default T1)
+		addGunPart("Receiver", Vector3.new(0.32, 0.42, 1.5), CFrame.new(0, 0, -0.15), GUNMETAL, Enum.Material.Metal)
+		addGunPart("Stock", Vector3.new(0.26, 0.4, 1.0), CFrame.new(0, -0.05, 1.05), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("PistolGrip", Vector3.new(0.24, 0.48, 0.28), CFrame.new(0, -0.36, 0.35) * CFrame.Angles(math.rad(16), 0, 0), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("Handguard", Vector3.new(0.3, 0.32, 1.15), CFrame.new(0, 0.03, -1.45), POLYMER, Enum.Material.SmoothPlastic)
+		addGunPart("CurvedMag", Vector3.new(0.22, 0.72, 0.34), CFrame.new(0, -0.48, -0.45) * CFrame.Angles(math.rad(-14), 0, 0), DARK_STEEL, Enum.Material.Metal)
+		addGunPart("Barrel", Vector3.new(1.1, 0.16, 0.16), CFrame.new(0, 0.06, -2.5) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addGunPart("Optic", Vector3.new(0.24, 0.24, 0.48), CFrame.new(0, 0.32, -0.2), DARK_STEEL, Enum.Material.Metal)
+		addMuzzle(3.15, 0.06)
+	end
+
+	return muzzles
+end
+
 export type BuiltTank = {
 	model: Model,
 	chassis: Part,
@@ -59,21 +152,19 @@ export type BuiltTank = {
 }
 
 function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnCFrame: CFrame, entityMode: string?): BuiltTank
-	local mode = entityMode or "Tank"
+	local mode = entityMode or "Character"
 	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
 	local armorScale = 0.88 + loadout.stats.Armor * 0.06
 	local barrelRadius = 0.45 + loadout.stats.BulletSize * 0.1
 	local muzzleRingScale = 1.24 + loadout.stats.Force * 0.08
 
-	-- Extract initial facing yaw from spawnCFrame, but keep Chassis world-aligned (fixed collision orientation!)
 	local spawnLook = spawnCFrame.LookVector
 	local initialYaw = math.atan2(-spawnLook.X, -spawnLook.Z)
-	local rootCF = CFrame.new(spawnCFrame.Position) -- Fixed upright orientation (never spins in yaw!)
+	local rootCF = CFrame.new(spawnCFrame.Position)
 
 	local model = Instance.new("Model")
 	model.Name = "TankModel"
 
-	-- Primary physics root (non-colliding upright anchor; fixed circular cylinder handles all collisions)
 	local chassisHeight = 2.0
 	local chassisW = 6.2 * armorScale
 	local chassisL = 7.4 * armorScale
@@ -92,7 +183,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	chassis.CustomPhysicalProperties = PhysicalProperties.new(1.6, 0.35, 0.05, 1, 1)
 	model.PrimaryPart = chassis
 
-	-- Fixed 360-degree circular cylinder collider (flat bottom on floor, zero snagging corners!)
 	local collider = makePart({
 		name = "CollisionCylinder",
 		size = Vector3.new(chassisHeight, collisionDiameter, collisionDiameter),
@@ -107,7 +197,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.05, 1, 1)
 	weld(chassis, collider)
 
-	-- Unified gap-free arcade hitbox covering full hull/character height
 	local hitboxHeight = if mode == "Character" then 5.8 else 5.2
 	local hitboxDiameter = if mode == "Character" then (4.4 * armorScale) else (7.0 * armorScale)
 	local hitbox = makePart({
@@ -123,7 +212,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	})
 	weld(chassis, hitbox)
 
-	-- Physics attachments for movement & surface alignment
 	local rootAtt = Instance.new("Attachment")
 	rootAtt.Name = "RootAttachment"
 	rootAtt.Parent = chassis
@@ -148,7 +236,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	alignOri.Enabled = true
 	alignOri.Parent = chassis
 
-	-- 1. HULL VISUAL PIVOT + MOTOR6D (visual hull rotates smoothly without changing collisionbox!)
 	local hullCF = rootCF * CFrame.Angles(0, initialYaw, 0)
 	local hullPivot = makePart({
 		name = "HullPivot",
@@ -170,22 +257,9 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	local hullType = loadout.hull
 	local turretBaseY = 1.15
 
-	-- CHARACTER SHOOTER MODE: upright Roblox character + sleek arcade handheld/shoulder blaster (same movement & weapons!)
+	-- CHARACTER MODE (DEFAULT): Grounded tactical character with real 3D firearms & team rig
 	if mode == "Character" then
 		turretBaseY = 2.0
-
-		-- Subtle team-colored movement gear ring under feet
-		local ringColor = if hullType == "Hover" or hullType == "Rubber" then palette.accent else palette.primary
-		local gearDisc = makePart({
-			name = "CharacterGearRing",
-			size = Vector3.new(0.22, 3.2, 3.2),
-			cframe = hullCF * CFrame.new(0, -0.82, 0) * CFrame.Angles(0, 0, math.rad(90)),
-			color = ringColor,
-			shape = Enum.PartType.Cylinder,
-			material = if hullType == "Hover" then Enum.Material.Neon else Enum.Material.SmoothPlastic,
-			parent = model,
-		})
-		weld(hullPivot, gearDisc)
 
 		local turretCF = rootCF * CFrame.new(0, turretBaseY, 0) * CFrame.Angles(0, initialYaw, 0)
 		local turretPivot = makePart({
@@ -208,11 +282,10 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		model:SetAttribute("TurretYaw", initialYaw)
 		model:SetAttribute("HullYaw", initialYaw)
 
-		-- Seat kept disabled as a clean reference anchor (character welds upright in TankManager)
 		local seat = Instance.new("Seat")
 		seat.Name = "CommanderSeat"
 		seat.Size = Vector3.new(2, 0.4, 2)
-		seat.CFrame = turretCF * CFrame.new(0, 0, 0)
+		seat.CFrame = turretCF
 		seat.Transparency = 1
 		seat.CanCollide = false
 		seat.Massless = true
@@ -220,94 +293,29 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		seat.Parent = model
 		weld(turretPivot, seat)
 
-		-- Team glow backpack strip
+		-- Grounded tactical backpack / rig (no neon) with subtle team color identification
 		local pack = makePart({
-			name = "TeamPack",
-			size = Vector3.new(1.5, 1.4, 0.55),
-			cframe = turretCF * CFrame.new(0, 0.45, 0.85),
+			name = "TacticalPack",
+			size = Vector3.new(1.35, 1.45, 0.52),
+			cframe = turretCF * CFrame.new(0, 0.55, 0.8),
 			color = palette.secondary,
+			material = Enum.Material.Fabric,
 			parent = model,
 		})
 		weld(turretPivot, pack)
 
-		local packLight = makePart({
-			name = "TeamLight",
-			size = Vector3.new(1.1, 0.3, 0.2),
-			cframe = turretCF * CFrame.new(0, 0.55, 1.15),
-			color = palette.shot,
-			material = Enum.Material.Neon,
+		local patch = makePart({
+			name = "TeamPatch",
+			size = Vector3.new(0.95, 0.28, 0.08),
+			cframe = turretCF * CFrame.new(0, 0.92, 1.07),
+			color = palette.primary,
+			material = Enum.Material.SmoothPlastic,
 			parent = model,
 		})
-		weld(turretPivot, packLight)
+		weld(turretPivot, patch)
 
-		-- Handheld / side-mounted arcade blaster aligned to turret aim
-		local muzzles: { Attachment } = {}
-		local gunRad = math.clamp(barrelRadius * 0.62, 0.25, 0.55)
-		local function addBlaster(offsetX: number, length: number, rad: number, tiltUpRad: number?, isBox: boolean?, ringColorOverride: Color3?)
-			local tilt = tiltUpRad or 0
-			local baseCF = turretCF * CFrame.new(offsetX, 0.45, -0.4) * CFrame.Angles(tilt, 0, 0)
-			local body = makePart({
-				name = "BlasterBody",
-				size = Vector3.new(rad * 2.2, rad * 2.2, 1.4),
-				cframe = baseCF * CFrame.new(0, 0, -0.5),
-				color = palette.primary,
-				parent = model,
-			})
-			weld(turretPivot, body)
-
-			local barrelPart: Part
-			if isBox then
-				barrelPart = makePart({
-					name = "Barrel",
-					size = Vector3.new(rad * 1.9, rad * 1.9, length),
-					cframe = baseCF * CFrame.new(0, 0, -1.0 - length * 0.5),
-					color = BARREL_COLOR,
-					parent = model,
-				})
-			else
-				barrelPart = makePart({
-					name = "Barrel",
-					size = Vector3.new(length, rad * 1.8, rad * 1.8),
-					cframe = baseCF * CFrame.new(0, 0, -1.0 - length * 0.5) * CFrame.Angles(0, math.rad(90), 0),
-					color = BARREL_COLOR,
-					shape = Enum.PartType.Cylinder,
-					parent = model,
-				})
-			end
-			weld(turretPivot, barrelPart)
-
-			local ring = makePart({
-				name = "MuzzleRing",
-				size = Vector3.new(0.4, rad * 2.3, rad * 2.3),
-				cframe = baseCF * CFrame.new(0, 0, -1.0 - length - 0.1) * CFrame.Angles(0, math.rad(90), 0),
-				color = ringColorOverride or palette.accent,
-				shape = Enum.PartType.Cylinder,
-				parent = model,
-			})
-			weld(turretPivot, ring)
-
-			local att = Instance.new("Attachment")
-			att.Name = "Muzzle"
-			att.Parent = turretPivot
-			att.WorldCFrame = baseCF * CFrame.new(0, 0, -1.0 - length - 0.45)
-			table.insert(muzzles, att)
-		end
-
-		local tType = loadout.turret
-		if tType == "Twin" then
-			addBlaster(-1.45, 2.5, gunRad * 0.85)
-			addBlaster(1.45, 2.5, gunRad * 0.85)
-		elseif tType == "Ricochet" then
-			addBlaster(1.45, 2.7, gunRad, 0, false, palette.accent)
-		elseif tType == "Drill" then
-			addBlaster(1.45, 2.4, gunRad * 1.15, 0, false, palette.accent)
-		elseif tType == "Mortar" then
-			addBlaster(1.45, 2.2, gunRad * 1.35, math.rad(24), false, palette.accent)
-		elseif tType == "Builder" then
-			addBlaster(1.45, 2.5, gunRad * 1.1, 0, true, palette.accent)
-		else
-			addBlaster(1.45, 2.9, gunRad, 0, false, palette.primary)
-		end
+		-- Build detailed 3D firearm
+		local muzzles = buildFirearm(loadout.turret, turretPivot, turretCF, palette, model)
 
 		return {
 			model = model,
@@ -323,6 +331,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		}
 	end
 
+	-- TANK MODE (Optional via Admin toggle)
 	if hullType == "Treads" then
 		local body = makePart({
 			name = "HullBody",
@@ -338,20 +347,11 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 				name = "Tread",
 				size = Vector3.new(1.35 * armorScale, 1.65, chassisL),
 				cframe = hullCF * CFrame.new(side * chassisW * 0.43, -0.15, 0),
-				color = DARK_METAL,
+				color = GUNMETAL,
 				parent = model,
 			})
 			weld(hullPivot, tread)
 		end
-
-		local bumper = makePart({
-			name = "FrontBumper",
-			size = Vector3.new(chassisW * 0.65, 0.6, 0.65),
-			cframe = hullCF * CFrame.new(0, 0.05, -chassisL * 0.47),
-			color = palette.accent,
-			parent = model,
-		})
-		weld(hullPivot, bumper)
 	elseif hullType == "Wallclimber" then
 		local body = makePart({
 			name = "HullBody",
@@ -368,7 +368,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 				name = "MainTread",
 				size = Vector3.new(1.35 * armorScale, 1.65, chassisL * 0.88),
 				cframe = hullCF * CFrame.new(tx, -0.15, 0.25),
-				color = DARK_METAL,
+				color = GUNMETAL,
 				parent = model,
 			})
 			weld(hullPivot, tread)
@@ -378,31 +378,11 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 				name = "ClimberNose",
 				size = Vector3.new(1.3 * armorScale, 1.25, 2.5),
 				cframe = noseCF,
-				color = DARK_METAL,
+				color = DARK_STEEL,
 				parent = model,
 			})
 			weld(hullPivot, nose)
-
-			for _, offsetZ in ipairs({ -0.8, 0.0, 0.8 }) do
-				local claw = makePart({
-					name = "ClimberClaw",
-					size = Vector3.new(1.5 * armorScale, 0.45, 0.45),
-					cframe = noseCF * CFrame.new(0, -0.52, offsetZ),
-					color = palette.accent,
-					parent = model,
-				})
-				weld(hullPivot, claw)
-			end
 		end
-
-		local bar = makePart({
-			name = "ClimberBar",
-			size = Vector3.new(chassisW * 0.74, 0.5, 0.6),
-			cframe = hullCF * CFrame.new(0, 0.35, -chassisL * 0.44),
-			color = palette.accent,
-			parent = model,
-		})
-		weld(hullPivot, bar)
 	elseif hullType == "Hover" then
 		turretBaseY = 1.35
 		local disc = makePart({
@@ -414,31 +394,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 			parent = model,
 		})
 		weld(hullPivot, disc)
-
-		for _, sx in ipairs({ -1, 1 }) do
-			for _, sz in ipairs({ -1, 1 }) do
-				local pod = makePart({
-					name = "HoverPod",
-					size = Vector3.new(0.95, 1.6, 1.6),
-					cframe = hullCF * CFrame.new(sx * chassisW * 0.38, -0.25, sz * chassisL * 0.34) * CFrame.Angles(0, 0, math.rad(90)),
-					color = DARK_METAL,
-					shape = Enum.PartType.Cylinder,
-					parent = model,
-				})
-				weld(hullPivot, pod)
-
-				local glow = makePart({
-					name = "HoverGlow",
-					size = Vector3.new(0.28, 1.25, 1.25),
-					cframe = hullCF * CFrame.new(sx * chassisW * 0.38, -0.68, sz * chassisL * 0.34) * CFrame.Angles(0, 0, math.rad(90)),
-					color = palette.accent,
-					shape = Enum.PartType.Cylinder,
-					material = Enum.Material.Neon,
-					parent = model,
-				})
-				weld(hullPivot, glow)
-			end
-		end
 	elseif hullType == "Spring" then
 		turretBaseY = 1.4
 		local deck = makePart({
@@ -449,45 +404,11 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 			parent = model,
 		})
 		weld(hullPivot, deck)
-
-		for _, sx in ipairs({ -1, 1 }) do
-			for _, sz in ipairs({ -1, 1 }) do
-				local leg = makePart({
-					name = "PistonLeg",
-					size = Vector3.new(1.3, 0.7, 0.7),
-					cframe = hullCF * CFrame.new(sx * chassisW * 0.36, -0.3, sz * chassisL * 0.32) * CFrame.Angles(0, 0, math.rad(90)),
-					color = palette.accent,
-					shape = Enum.PartType.Cylinder,
-					parent = model,
-				})
-				weld(hullPivot, leg)
-
-				local foot = makePart({
-					name = "SpringFoot",
-					size = Vector3.new(0.45, 1.35, 1.35),
-					cframe = hullCF * CFrame.new(sx * chassisW * 0.36, -0.82, sz * chassisL * 0.32) * CFrame.Angles(0, 0, math.rad(90)),
-					color = DARK_METAL,
-					shape = Enum.PartType.Cylinder,
-					parent = model,
-				})
-				weld(hullPivot, foot)
-			end
-		end
-	else -- Rubber
+	else
 		turretBaseY = 1.2
-		local bumper = makePart({
-			name = "RubberRing",
-			size = Vector3.new(1.3, chassisW * 1.24, chassisW * 1.24),
-			cframe = hullCF * CFrame.new(0, 0.0, 0) * CFrame.Angles(0, 0, math.rad(90)),
-			color = palette.accent,
-			shape = Enum.PartType.Cylinder,
-			parent = model,
-		})
-		weld(hullPivot, bumper)
-
 		local core = makePart({
 			name = "RubberCore",
-			size = Vector3.new(1.65, chassisW * 0.92, chassisW * 0.92),
+			size = Vector3.new(1.65, chassisW * 1.1, chassisW * 1.1),
 			cframe = hullCF * CFrame.new(0, 0.1, 0) * CFrame.Angles(0, 0, math.rad(90)),
 			color = palette.secondary,
 			shape = Enum.PartType.Cylinder,
@@ -496,7 +417,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		weld(hullPivot, core)
 	end
 
-	-- 2. TURRET PIVOT + MOTOR6D (client-rendered independently of hull!)
 	local turretCF = rootCF * CFrame.new(0, turretBaseY, 0) * CFrame.Angles(0, initialYaw, 0)
 	local turretPivot = makePart({
 		name = "TurretPivot",
@@ -518,63 +438,15 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	model:SetAttribute("TurretYaw", initialYaw)
 	model:SetAttribute("HullYaw", initialYaw)
 
-	-- 3. TURRET SHAPE (Dome / Cylinder / Box)
-	local topHatchY = 1.8
-	if loadout.shape == "Dome" then
-		local dome = makePart({
-			name = "TurretDome",
-			size = Vector3.new(5.2, 4.1, 5.2),
-			cframe = turretCF * CFrame.new(0, 0.05, 0),
-			color = palette.primary,
-			shape = Enum.PartType.Ball,
-			parent = model,
-		})
-		weld(turretPivot, dome)
-		topHatchY = 1.85
-	elseif loadout.shape == "Cylinder" then
-		local cyl = makePart({
-			name = "TurretCylinder",
-			size = Vector3.new(2.2, 4.9, 4.9),
-			cframe = turretCF * CFrame.new(0, 0.85, 0) * CFrame.Angles(0, 0, math.rad(90)),
-			color = palette.primary,
-			shape = Enum.PartType.Cylinder,
-			parent = model,
-		})
-		weld(turretPivot, cyl)
-		topHatchY = 1.95
-	else -- Box
-		local box = makePart({
-			name = "TurretBox",
-			size = Vector3.new(4.6, 2.2, 4.8),
-			cframe = turretCF * CFrame.new(0, 0.85, 0.15),
-			color = palette.primary,
-			parent = model,
-		})
-		weld(turretPivot, box)
-		topHatchY = 1.95
-	end
-
-	-- 4. OPEN HATCH + SEAT (Avatar pops out of hatch!)
-	local hatchOffset = CFrame.new(0, topHatchY, 0.35)
-	local hatchRim = makePart({
-		name = "HatchRim",
-		size = Vector3.new(0.42, 2.4, 2.4),
-		cframe = turretCF * hatchOffset * CFrame.Angles(0, 0, math.rad(90)),
-		color = DARK_RIM,
-		shape = Enum.PartType.Cylinder,
+	local topHatchY = 1.85
+	local turretBody = makePart({
+		name = "TurretBody",
+		size = Vector3.new(4.6, 2.2, 4.8),
+		cframe = turretCF * CFrame.new(0, 0.85, 0.15),
+		color = palette.primary,
 		parent = model,
 	})
-	weld(turretPivot, hatchRim)
-
-	local hatchLid = makePart({
-		name = "HatchLid",
-		size = Vector3.new(0.24, 2.1, 2.1),
-		cframe = turretCF * hatchOffset * CFrame.new(0, 0.78, 1.25) * CFrame.Angles(math.rad(-68), 0, math.rad(90)),
-		color = DARK_METAL,
-		shape = Enum.PartType.Cylinder,
-		parent = model,
-	})
-	weld(turretPivot, hatchLid)
+	weld(turretPivot, turretBody)
 
 	local seat = Instance.new("Seat")
 	seat.Name = "CommanderSeat"
@@ -587,98 +459,33 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	seat.Parent = model
 	weld(turretPivot, seat)
 
-	-- 5. BARREL(S) + MUZZLE ATTACHMENTS
 	local muzzles: { Attachment } = {}
-	local bY = 0.85
-
-	local function addBarrel(offsetX: number, length: number, rad: number, tiltUpRad: number?, isBox: boolean?, ringColor: Color3?)
-		local tilt = tiltUpRad or 0
-		local baseCF = turretCF * CFrame.new(offsetX, bY, -1.6) * CFrame.Angles(tilt, 0, 0)
-		local barrelPart: Part
-		if isBox then
-			barrelPart = makePart({
-				name = "Barrel",
-				size = Vector3.new(rad * 2.1, rad * 2.1, length),
-				cframe = baseCF * CFrame.new(0, 0, -length * 0.5),
-				color = BARREL_COLOR,
-				parent = model,
-			})
-		else
-			barrelPart = makePart({
-				name = "Barrel",
-				size = Vector3.new(length, rad * 2, rad * 2),
-				cframe = baseCF * CFrame.new(0, 0, -length * 0.5) * CFrame.Angles(0, math.rad(90), 0),
-				color = BARREL_COLOR,
-				shape = Enum.PartType.Cylinder,
-				parent = model,
-			})
-		end
-		weld(turretPivot, barrelPart)
-
-		local ringRad = rad * muzzleRingScale
-		local ring: Part
-		if isBox then
-			ring = makePart({
-				name = "MuzzleRing",
-				size = Vector3.new(ringRad * 2.1, ringRad * 2.1, 0.55),
-				cframe = baseCF * CFrame.new(0, 0, -length - 0.12),
-				color = ringColor or palette.primary,
-				parent = model,
-			})
-		else
-			ring = makePart({
-				name = "MuzzleRing",
-				size = Vector3.new(0.55, ringRad * 2, ringRad * 2),
-				cframe = baseCF * CFrame.new(0, 0, -length - 0.12) * CFrame.Angles(0, math.rad(90), 0),
-				color = ringColor or palette.primary,
-				shape = Enum.PartType.Cylinder,
-				parent = model,
-			})
-		end
-		weld(turretPivot, ring)
-
-		local att = Instance.new("Attachment")
-		att.Name = "Muzzle"
-		att.Parent = turretPivot
-		att.WorldCFrame = baseCF * CFrame.new(0, 0, -length - 0.65)
-		table.insert(muzzles, att)
-	end
-
-	local tType = loadout.turret
-	if tType == "Twin" then
-		addBarrel(-0.85, 4.1, barrelRadius * 0.72)
-		addBarrel(0.85, 4.1, barrelRadius * 0.72)
-	elseif tType == "Ricochet" then
-		addBarrel(0, 4.2, barrelRadius * 1.05, 0, false, palette.accent)
-	elseif tType == "Drill" then
-		addBarrel(0, 3.6, barrelRadius * 1.12, 0, false, palette.accent)
-		local tip = makePart({
-			name = "DrillTip",
-			size = Vector3.new(1.5, barrelRadius * 1.5, barrelRadius * 1.5),
-			cframe = turretCF * CFrame.new(0, bY, -6.1) * CFrame.Angles(0, math.rad(90), 0),
-			color = palette.accent,
-			shape = Enum.PartType.Cylinder,
-			parent = model,
-		})
-		weld(turretPivot, tip)
-	elseif tType == "Mortar" then
-		addBarrel(0, 3.4, barrelRadius * 1.38, math.rad(28), false, palette.accent)
-	elseif tType == "Builder" then
-		addBarrel(0, 3.8, barrelRadius * 1.08, 0, true, palette.accent)
-	else -- Basic
-		addBarrel(0, 4.6, barrelRadius, 0, false, palette.primary)
-	end
-
-	-- Team glow strip on back of turret
-	local badge = makePart({
-		name = "TeamLight",
-		size = Vector3.new(1.8, 0.35, 0.3),
-		cframe = turretCF * CFrame.new(0, 0.9, 2.45),
-		color = palette.shot,
-		material = Enum.Material.Neon,
+	local barrelLen = if loadout.turret == "GigaSniper" then 8.5 else 4.6
+	local barrel = makePart({
+		name = "Barrel",
+		size = Vector3.new(barrelLen, barrelRadius * 2, barrelRadius * 2),
+		cframe = turretCF * CFrame.new(0, 0.85, -1.6 - barrelLen * 0.5) * CFrame.Angles(0, math.rad(90), 0),
+		color = BARREL_STEEL,
+		shape = Enum.PartType.Cylinder,
 		parent = model,
 	})
-	weld(turretPivot, badge)
+	weld(turretPivot, barrel)
+
+	local ring = makePart({
+		name = "MuzzleRing",
+		size = Vector3.new(0.5, barrelRadius * muzzleRingScale * 2, barrelRadius * muzzleRingScale * 2),
+		cframe = turretCF * CFrame.new(0, 0.85, -1.6 - barrelLen - 0.1) * CFrame.Angles(0, math.rad(90), 0),
+		color = DARK_STEEL,
+		shape = Enum.PartType.Cylinder,
+		parent = model,
+	})
+	weld(turretPivot, ring)
+
+	local att = Instance.new("Attachment")
+	att.Name = "Muzzle"
+	att.Parent = turretPivot
+	att.WorldCFrame = turretCF * CFrame.new(0, 0.85, -1.6 - barrelLen - 0.6)
+	table.insert(muzzles, att)
 
 	return {
 		model = model,

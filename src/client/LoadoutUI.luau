@@ -110,15 +110,15 @@ end
 local function refreshDrawerVisuals()
 	for id, btn in pairs(shapeButtons) do
 		local active = draftLoadout.shape == id
-		btn.BackgroundColor3 = if active then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(36, 42, 56)
+		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
 	end
 	for id, btn in pairs(hullButtons) do
 		local active = draftLoadout.hull == id
-		btn.BackgroundColor3 = if active then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(36, 42, 56)
+		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
 	end
 	for id, btn in pairs(turretButtons) do
 		local active = draftLoadout.turret == id
-		btn.BackgroundColor3 = if active then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(36, 42, 56)
+		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
 	end
 
 	local used = getUsedPoints(draftLoadout.stats)
@@ -252,12 +252,12 @@ function LoadoutUI.UpdateHUD()
 	if adminMouseLockBtn then
 		local locked = TankCamera.GetThirdPersonMouseLock()
 		adminMouseLockBtn.Text = if locked then "3P MouseLock: ON" else "3P MouseLock: OFF (RMB Orbit)"
-		adminMouseLockBtn.BackgroundColor3 = if locked then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(92, 102, 122)
+		adminMouseLockBtn.BackgroundColor3 = if locked then Color3.fromRGB(66, 98, 128) else Color3.fromRGB(58, 62, 70)
 	end
 	if adminEntityModeBtn then
-		local eMode = (ReplicatedStorage:GetAttribute("EntityMode") :: string?) or "Tank"
-		adminEntityModeBtn.Text = if eMode == "Tank" then "Mode: Tank -> Character" else "Mode: Character -> Tank"
-		adminEntityModeBtn.BackgroundColor3 = if eMode == "Tank" then Color3.fromRGB(162, 86, 224) else Color3.fromRGB(48, 178, 124)
+		local eMode = (ReplicatedStorage:GetAttribute("EntityMode") :: string?) or "Character"
+		adminEntityModeBtn.Text = if eMode == "Character" then "Mode: Character -> Tank" else "Mode: Tank -> Character"
+		adminEntityModeBtn.BackgroundColor3 = if eMode == "Character" then Color3.fromRGB(58, 108, 86) else Color3.fromRGB(96, 74, 126)
 	end
 end
 
@@ -270,24 +270,24 @@ function LoadoutUI.Init()
 	screenGui.IgnoreGuiInset = true
 	screenGui.Parent = playerGui
 
-	-- 1. TOP SCORE + TIMER
+	-- 1. TOP SCORE + TIMER (grounded dark tactical bar)
 	local topBar = Instance.new("Frame")
-	topBar.Size = UDim2.fromOffset(260, 40)
-	topBar.Position = UDim2.new(0.5, -130, 0, 14)
-	topBar.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
-	topBar.BackgroundTransparency = 0.15
+	topBar.Size = UDim2.fromOffset(250, 38)
+	topBar.Position = UDim2.new(0.5, -125, 0, 14)
+	topBar.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
+	topBar.BackgroundTransparency = 0.14
 	topBar.BorderSizePixel = 0
 	topBar.Parent = screenGui
-	makeCorner(topBar, 10)
-	makeStroke(topBar, Color3.fromRGB(90, 106, 134))
+	makeCorner(topBar, 6)
+	makeStroke(topBar, Color3.fromRGB(70, 76, 84))
 
 	blueScoreLbl = Instance.new("TextLabel")
 	blueScoreLbl.Size = UDim2.new(0.3, 0, 1, 0)
 	blueScoreLbl.BackgroundTransparency = 1
 	blueScoreLbl.Text = "0"
-	blueScoreLbl.TextColor3 = Color3.fromRGB(82, 174, 255)
+	blueScoreLbl.TextColor3 = Color3.fromRGB(122, 168, 212)
 	blueScoreLbl.Font = Enum.Font.GothamBlack
-	blueScoreLbl.TextSize = 20
+	blueScoreLbl.TextSize = 19
 	blueScoreLbl.Parent = topBar
 
 	timerLbl = Instance.new("TextLabel")
@@ -295,9 +295,9 @@ function LoadoutUI.Init()
 	timerLbl.Position = UDim2.fromScale(0.3, 0)
 	timerLbl.BackgroundTransparency = 1
 	timerLbl.Text = "5:00"
-	timerLbl.TextColor3 = Color3.fromRGB(232, 238, 248)
-	timerLbl.Font = Enum.Font.GothamBlack
-	timerLbl.TextSize = 16
+	timerLbl.TextColor3 = Color3.fromRGB(220, 224, 230)
+	timerLbl.Font = Enum.Font.GothamBold
+	timerLbl.TextSize = 15
 	timerLbl.Parent = topBar
 
 	redScoreLbl = Instance.new("TextLabel")
@@ -305,83 +305,84 @@ function LoadoutUI.Init()
 	redScoreLbl.Position = UDim2.fromScale(0.7, 0)
 	redScoreLbl.BackgroundTransparency = 1
 	redScoreLbl.Text = "0"
-	redScoreLbl.TextColor3 = Color3.fromRGB(255, 98, 106)
+	redScoreLbl.TextColor3 = Color3.fromRGB(208, 108, 106)
 	redScoreLbl.Font = Enum.Font.GothamBlack
-	redScoreLbl.TextSize = 20
+	redScoreLbl.TextSize = 19
 	redScoreLbl.Parent = topBar
 
 	-- 2. TOP LEFT: LEVEL + LOADOUT BUTTON (below Roblox topbar)
 	local topLeft = Instance.new("Frame")
-	topLeft.Size = UDim2.fromOffset(180, 68)
+	topLeft.Size = UDim2.fromOffset(172, 66)
 	topLeft.Position = UDim2.fromOffset(16, 68)
 	topLeft.BackgroundTransparency = 1
 	topLeft.Parent = screenGui
 
 	local openBtn = Instance.new("TextButton")
-	openBtn.Size = UDim2.fromOffset(172, 34)
-	openBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
-	openBtn.Text = "[B] Loadout & Stats"
-	openBtn.TextColor3 = Color3.new(1, 1, 1)
+	openBtn.Size = UDim2.fromOffset(164, 32)
+	openBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 44)
+	openBtn.Text = "[B] Loadout"
+	openBtn.TextColor3 = Color3.fromRGB(232, 236, 240)
 	openBtn.Font = Enum.Font.GothamBold
 	openBtn.TextSize = 13
 	openBtn.BorderSizePixel = 0
 	openBtn.Parent = topLeft
-	makeCorner(openBtn, 8)
+	makeCorner(openBtn, 6)
+	makeStroke(openBtn, Color3.fromRGB(82, 88, 98))
 	openBtn.MouseButton1Click:Connect(function()
 		setDrawerOpen(not drawerOpen)
 	end)
 
 	levelLbl = Instance.new("TextLabel")
-	levelLbl.Size = UDim2.fromOffset(172, 16)
-	levelLbl.Position = UDim2.fromOffset(0, 40)
+	levelLbl.Size = UDim2.fromOffset(164, 16)
+	levelLbl.Position = UDim2.fromOffset(0, 38)
 	levelLbl.BackgroundTransparency = 1
 	levelLbl.Text = "LVL 1"
 	levelLbl.TextXAlignment = Enum.TextXAlignment.Left
-	levelLbl.TextColor3 = Color3.fromRGB(240, 244, 252)
+	levelLbl.TextColor3 = Color3.fromRGB(214, 218, 224)
 	levelLbl.Font = Enum.Font.GothamBold
 	levelLbl.TextSize = 12
 	levelLbl.Parent = topLeft
 
 	local xpBg = Instance.new("Frame")
-	xpBg.Size = UDim2.fromOffset(172, 7)
-	xpBg.Position = UDim2.fromOffset(0, 58)
-	xpBg.BackgroundColor3 = Color3.fromRGB(28, 34, 46)
+	xpBg.Size = UDim2.fromOffset(164, 6)
+	xpBg.Position = UDim2.fromOffset(0, 56)
+	xpBg.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
 	xpBg.BorderSizePixel = 0
 	xpBg.Parent = topLeft
-	makeCorner(xpBg, 4)
+	makeCorner(xpBg, 3)
 
 	xpFill = Instance.new("Frame")
 	xpFill.Size = UDim2.fromScale(0, 1)
-	xpFill.BackgroundColor3 = Color3.fromRGB(248, 206, 62)
+	xpFill.BackgroundColor3 = Color3.fromRGB(186, 162, 104)
 	xpFill.BorderSizePixel = 0
 	xpFill.Parent = xpBg
-	makeCorner(xpFill, 4)
+	makeCorner(xpFill, 3)
 
 	-- 3. BOTTOM HUD: COMPACT HP BAR ONLY
 	local bottomBox = Instance.new("Frame")
-	bottomBox.Size = UDim2.fromOffset(320, 36)
-	bottomBox.Position = UDim2.new(0.5, -160, 1, -52)
-	bottomBox.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
-	bottomBox.BackgroundTransparency = 0.2
+	bottomBox.Size = UDim2.fromOffset(310, 34)
+	bottomBox.Position = UDim2.new(0.5, -155, 1, -50)
+	bottomBox.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
+	bottomBox.BackgroundTransparency = 0.16
 	bottomBox.BorderSizePixel = 0
 	bottomBox.Parent = screenGui
-	makeCorner(bottomBox, 10)
-	makeStroke(bottomBox, Color3.fromRGB(80, 94, 120))
+	makeCorner(bottomBox, 6)
+	makeStroke(bottomBox, Color3.fromRGB(70, 76, 84))
 
 	local hpBg = Instance.new("Frame")
-	hpBg.Size = UDim2.new(1, -16, 0, 20)
-	hpBg.Position = UDim2.fromOffset(8, 8)
-	hpBg.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
+	hpBg.Size = UDim2.new(1, -14, 0, 20)
+	hpBg.Position = UDim2.fromOffset(7, 7)
+	hpBg.BackgroundColor3 = Color3.fromRGB(34, 38, 44)
 	hpBg.BorderSizePixel = 0
 	hpBg.Parent = bottomBox
-	makeCorner(hpBg, 6)
+	makeCorner(hpBg, 4)
 
 	hpFill = Instance.new("Frame")
 	hpFill.Size = UDim2.fromScale(1, 1)
-	hpFill.BackgroundColor3 = Color3.fromRGB(58, 210, 134)
+	hpFill.BackgroundColor3 = Color3.fromRGB(72, 152, 108)
 	hpFill.BorderSizePixel = 0
 	hpFill.Parent = hpBg
-	makeCorner(hpFill, 6)
+	makeCorner(hpFill, 4)
 
 	hpText = Instance.new("TextLabel")
 	hpText.Size = UDim2.fromScale(1, 1)
@@ -431,7 +432,7 @@ function LoadoutUI.Init()
 	reloadFill.AnchorPoint = Vector2.new(0, 1)
 	reloadFill.Position = UDim2.fromScale(0, 1)
 	reloadFill.Size = UDim2.fromScale(1, 0)
-	reloadFill.BackgroundColor3 = Color3.fromRGB(100, 224, 255)
+	reloadFill.BackgroundColor3 = Color3.fromRGB(228, 216, 178)
 	reloadFill.BorderSizePixel = 0
 	reloadFill.Parent = reloadTrack
 	makeCorner(reloadFill, 2)
@@ -452,25 +453,25 @@ function LoadoutUI.Init()
 
 	-- 6. LOADOUT & STATPOINTS DRAWER ([B])
 	drawerFrame = Instance.new("Frame")
-	drawerFrame.Size = UDim2.fromOffset(440, 540)
-	drawerFrame.Position = UDim2.new(0.5, -220, 0.5, -270)
-	drawerFrame.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+	drawerFrame.Size = UDim2.fromOffset(440, 520)
+	drawerFrame.Position = UDim2.new(0.5, -220, 0.5, -260)
+	drawerFrame.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
 	drawerFrame.BackgroundTransparency = 0.04
 	drawerFrame.BorderSizePixel = 0
 	drawerFrame.Visible = false
 	drawerFrame.Parent = screenGui
-	makeCorner(drawerFrame, 12)
-	makeStroke(drawerFrame, Color3.fromRGB(92, 110, 140), 1.5)
+	makeCorner(drawerFrame, 8)
+	makeStroke(drawerFrame, Color3.fromRGB(72, 78, 88), 1.5)
 
 	local header = Instance.new("TextLabel")
 	header.Size = UDim2.new(1, -24, 0, 32)
 	header.Position = UDim2.fromOffset(14, 10)
 	header.BackgroundTransparency = 1
-	header.Text = "TANK LOADOUT & STATPOINTS"
+	header.Text = "LOADOUT & STATPOINTS"
 	header.TextXAlignment = Enum.TextXAlignment.Left
-	header.TextColor3 = Color3.new(1, 1, 1)
+	header.TextColor3 = Color3.fromRGB(234, 236, 240)
 	header.Font = Enum.Font.GothamBlack
-	header.TextSize = 16
+	header.TextSize = 15
 	header.Parent = drawerFrame
 
 	local scroll = Instance.new("ScrollingFrame")
@@ -532,12 +533,7 @@ function LoadoutUI.Init()
 		end
 	end
 
-	addSectionTitle("TURRET SHAPE", 1)
-	addButtonGrid(TankConfig.SHAPES, 3, 2, shapeButtons, function(id)
-		draftLoadout.shape = id
-	end)
-
-	addSectionTitle("HULL", 3)
+	addSectionTitle("MOVEMENT GEAR", 3)
 	local hullItems = {}
 	for _, id in ipairs(TankConfig.HULL_ORDER) do
 		table.insert(hullItems, { id = id, label = TankConfig.HULLS[id].label })
@@ -546,7 +542,7 @@ function LoadoutUI.Init()
 		draftLoadout.hull = id
 	end)
 
-	addSectionTitle("TURRET (TIER 1 - 3)", 5)
+	addSectionTitle("WEAPONS (TIER 1 - 3)", 5)
 	local turretItems = {}
 	for _, id in ipairs(TankConfig.TURRET_ORDER) do
 		local t = TankConfig.TURRETS[id]
@@ -667,16 +663,17 @@ function LoadoutUI.Init()
 	if isLocalAdmin() then
 		local adminToggle = Instance.new("TextButton")
 		adminToggle.Name = "AdminToggle"
-		adminToggle.Size = UDim2.fromOffset(118, 34)
-		adminToggle.Position = UDim2.new(1, -134, 0, 68)
-		adminToggle.BackgroundColor3 = Color3.fromRGB(224, 146, 44)
+		adminToggle.Size = UDim2.fromOffset(110, 32)
+		adminToggle.Position = UDim2.new(1, -126, 0, 68)
+		adminToggle.BackgroundColor3 = Color3.fromRGB(34, 38, 44)
 		adminToggle.Text = "[J] Admin"
-		adminToggle.TextColor3 = Color3.new(1, 1, 1)
+		adminToggle.TextColor3 = Color3.fromRGB(224, 194, 116)
 		adminToggle.Font = Enum.Font.GothamBold
 		adminToggle.TextSize = 13
 		adminToggle.BorderSizePixel = 0
 		adminToggle.Parent = screenGui
-		makeCorner(adminToggle, 8)
+		makeCorner(adminToggle, 6)
+		makeStroke(adminToggle, Color3.fromRGB(132, 112, 68))
 		adminToggle.MouseButton1Click:Connect(function()
 			setAdminOpen(not adminOpen)
 		end)
@@ -685,13 +682,13 @@ function LoadoutUI.Init()
 		panel.Name = "AdminPanel"
 		panel.Size = UDim2.fromOffset(250, 418)
 		panel.Position = UDim2.new(1, -266, 0, 110)
-		panel.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-		panel.BackgroundTransparency = 0.05
+		panel.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
+		panel.BackgroundTransparency = 0.04
 		panel.BorderSizePixel = 0
 		panel.Visible = false
 		panel.Parent = screenGui
-		makeCorner(panel, 12)
-		makeStroke(panel, Color3.fromRGB(224, 146, 44), 1.5)
+		makeCorner(panel, 8)
+		makeStroke(panel, Color3.fromRGB(92, 84, 66), 1.5)
 		adminFrame = panel
 
 		local aTitle = Instance.new("TextLabel")
