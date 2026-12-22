@@ -50,6 +50,7 @@ local adminFrame: Frame? = nil
 local adminStatusLbl: TextLabel? = nil
 local adminModeBtn: TextButton? = nil
 local adminSpeedLbl: TextButton? = nil
+local adminMouseLockBtn: TextButton? = nil
 
 local shapeButtons: { [string]: TextButton } = {}
 local hullButtons: { [string]: TextButton } = {}
@@ -141,8 +142,8 @@ end
 
 local function syncOverlayLock()
 	local anyOpen = drawerOpen or adminOpen
-	crosshairFrame.Visible = not anyOpen
-	TankCamera.SetMouseLocked(not anyOpen)
+	TankCamera.SetOverlayOpen(anyOpen)
+	crosshairFrame.Visible = (not anyOpen) and TankCamera.IsMouseLocked()
 end
 
 local function setDrawerOpen(open: boolean)
@@ -223,6 +224,11 @@ function LoadoutUI.UpdateHUD()
 	local secs = rem % 60
 	timerLbl.Text = string.format("%d:%02d", mins, secs)
 
+	-- Keep center crosshair synced with lock state (visible in first-person or locked third-person)
+	local anyOpen = drawerOpen or adminOpen
+	local lockedCenter = (not anyOpen) and TankCamera.IsMouseLocked()
+	crosshairFrame.Visible = lockedCenter
+
 	-- Vertical reload bar beside crosshair (shows while reloading, hides once ready)
 	local prog = TankController.GetReloadProgress()
 	if prog < 0.995 then
@@ -241,6 +247,11 @@ function LoadoutUI.UpdateHUD()
 	if adminSpeedLbl then
 		local mult = (ReplicatedStorage:GetAttribute("GlobalSpeedMult") :: number?) or 1.0
 		adminSpeedLbl.Text = string.format("Speed: %.2fx", mult)
+	end
+	if adminMouseLockBtn then
+		local locked = TankCamera.GetThirdPersonMouseLock()
+		adminMouseLockBtn.Text = if locked then "3P MouseLock: ON" else "3P MouseLock: OFF (RMB Orbit)"
+		adminMouseLockBtn.BackgroundColor3 = if locked then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(92, 102, 122)
 	end
 end
 
@@ -666,7 +677,7 @@ function LoadoutUI.Init()
 
 		local panel = Instance.new("Frame")
 		panel.Name = "AdminPanel"
-		panel.Size = UDim2.fromOffset(250, 332)
+		panel.Size = UDim2.fromOffset(250, 376)
 		panel.Position = UDim2.new(1, -266, 0, 110)
 		panel.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
 		panel.BackgroundTransparency = 0.05
@@ -775,9 +786,26 @@ function LoadoutUI.Init()
 		speedUp.MouseButton1Click:Connect(function()
 			Remotes.Get("AdminAction"):FireServer("SpeedUp")
 		end)
+
+		local mlBtn = Instance.new("TextButton")
+		mlBtn.Name = "MouseLockToggle"
+		mlBtn.Size = UDim2.new(1, -24, 0, 34)
+		mlBtn.Position = UDim2.fromOffset(12, 322)
+		mlBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
+		mlBtn.Text = "3P MouseLock: ON"
+		mlBtn.TextColor3 = Color3.new(1, 1, 1)
+		mlBtn.Font = Enum.Font.GothamBold
+		mlBtn.TextSize = 12
+		mlBtn.BorderSizePixel = 0
+		mlBtn.Parent = panel
+		makeCorner(mlBtn, 7)
+		mlBtn.MouseButton1Click:Connect(function()
+			TankCamera.SetThirdPersonMouseLock(not TankCamera.GetThirdPersonMouseLock())
+		end)
+		adminMouseLockBtn = mlBtn
 	end
 
-	-- Keybinds: B = Loadout drawer, J = Admin panel, Alt = unlock/lock mouse
+	-- Keybinds: B = Loadout drawer, J = Admin panel, Alt = toggle third-person mouse lock
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
@@ -788,13 +816,13 @@ function LoadoutUI.Init()
 			setAdminOpen(not adminOpen)
 		elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
 			if not drawerOpen and not adminOpen then
-				TankCamera.SetMouseLocked(not TankCamera.IsMouseLocked())
+				TankCamera.SetThirdPersonMouseLock(not TankCamera.GetThirdPersonMouseLock())
 			end
 		end
 	end)
 
 	refreshDrawerVisuals()
-	TankCamera.SetMouseLocked(true)
+	TankCamera.SetOverlayOpen(false)
 end
 
 return LoadoutUI

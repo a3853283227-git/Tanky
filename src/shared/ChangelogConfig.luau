@@ -3,9 +3,16 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.008"
+ChangelogConfig.CurrentVersion = "v0.009"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.009",
+		date = "22-12-2026",
+		notes = {
+			"Added a third-person MouseLock toggle in the Admin panel (free cursor + RMB camera orbit in third-person, automatic mouse lock in first-person).",
+		},
+	},
 	{
 		version = "v0.008",
 		date = "22-12-2026",

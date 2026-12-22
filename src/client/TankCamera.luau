@@ -1,5 +1,5 @@
 --!strict
--- TankCamera.luau: 3D third-person camera with smooth zoom all the way into commander first-person view.
+-- TankCamera.luau: 3D third-person camera with smooth zoom into first-person and optional free-mouse third-person mode.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -11,7 +11,9 @@ local localPlayer = Players.LocalPlayer
 local yaw = 0
 local pitch = -0.18
 local distance = 18
-local mouseLocked = true
+local overlayOpen = false
+local thirdPersonMouseLock = true
+local rmbHeld = false
 local shakeMag = 0
 local lastAimPos = Vector3.new(0, 4, -50)
 local lastCharAlpha = -1
@@ -23,6 +25,37 @@ local MIN_PITCH = math.rad(-60)
 local MAX_PITCH = math.rad(55)
 local MIN_DIST = 0
 local MAX_DIST = 28
+local FIRST_PERSON_DIST = 1.6
+
+local function isFirstPerson(): boolean
+	return distance <= FIRST_PERSON_DIST
+end
+
+local function shouldLockCenter(): boolean
+	if overlayOpen then
+		return false
+	end
+	if isFirstPerson() then
+		return true
+	end
+	return thirdPersonMouseLock
+end
+
+local function applyMouseBehavior()
+	if overlayOpen then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		UserInputService.MouseIconEnabled = true
+	elseif shouldLockCenter() then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		UserInputService.MouseIconEnabled = false
+	elseif rmbHeld then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+		UserInputService.MouseIconEnabled = true
+	else
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		UserInputService.MouseIconEnabled = true
+	end
+end
 
 local function setCharacterLocalTransparency(alpha: number)
 	if math.abs(alpha - lastCharAlpha) < 0.01 then
@@ -41,30 +74,65 @@ local function setCharacterLocalTransparency(alpha: number)
 end
 
 function TankCamera.Init()
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			rmbHeld = true
+			applyMouseBehavior()
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			rmbHeld = false
+			applyMouseBehavior()
+		end
+	end)
+
 	UserInputService.InputChanged:Connect(function(input, processed)
-		if input.UserInputType == Enum.UserInputType.MouseMovement and mouseLocked then
-			yaw -= input.Delta.X * YAW_SENSITIVITY
-			pitch = math.clamp(pitch - input.Delta.Y * PITCH_SENSITIVITY, MIN_PITCH, MAX_PITCH)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			if shouldLockCenter() or (not overlayOpen and rmbHeld) then
+				yaw -= input.Delta.X * YAW_SENSITIVITY
+				pitch = math.clamp(pitch - input.Delta.Y * PITCH_SENSITIVITY, MIN_PITCH, MAX_PITCH)
+			end
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 			local step = if distance < 6 then 1.2 else 2.2
 			distance = math.clamp(distance - input.Position.Z * step, MIN_DIST, MAX_DIST)
+			applyMouseBehavior()
 		end
 	end)
 end
 
-function TankCamera.SetMouseLocked(locked: boolean)
-	mouseLocked = locked
-	if locked then
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		UserInputService.MouseIconEnabled = false
-	else
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-		UserInputService.MouseIconEnabled = true
+function TankCamera.SetOverlayOpen(open: boolean)
+	overlayOpen = open
+	if open then
+		rmbHeld = false
 	end
+	applyMouseBehavior()
+end
+
+function TankCamera.SetThirdPersonMouseLock(enabled: boolean)
+	thirdPersonMouseLock = enabled
+	applyMouseBehavior()
+end
+
+function TankCamera.GetThirdPersonMouseLock(): boolean
+	return thirdPersonMouseLock
+end
+
+function TankCamera.SetMouseLocked(locked: boolean)
+	overlayOpen = not locked
+	applyMouseBehavior()
 end
 
 function TankCamera.IsMouseLocked(): boolean
-	return mouseLocked
+	return shouldLockCenter()
+end
+
+function TankCamera.IsGameplayActive(): boolean
+	return not overlayOpen
 end
 
 function TankCamera.AddShake(amount: number)
@@ -95,10 +163,7 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	end
 
 	cam.CameraType = Enum.CameraType.Scriptable
-
-	if mouseLocked and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	end
+	applyMouseBehavior()
 
 	local chassis = tankModel.PrimaryPart
 
@@ -109,15 +174,13 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 		else chassis.Position + Vector3.new(0, 4.6, 0)
 	local thirdPersonFocus = chassis.Position + Vector3.new(0, 7.2, 0)
 
-	-- Smoothly blend focus from eye level (distance = 0) up to elevated third-person (distance >= 8)
 	local rawT = math.clamp(distance / 8, 0, 1)
 	local blendT = rawT * rawT * (3 - 2 * rawT)
 	local focusPos = eyePos:Lerp(thirdPersonFocus, blendT)
 
-	-- Hide own avatar smoothly when zoomed into commander first-person so head/hair never blocks view
-	local charAlpha = if distance <= 1.6
+	local charAlpha = if distance <= FIRST_PERSON_DIST
 		then 1
-		elseif distance < 2.8 then 1 - ((distance - 1.6) / 1.2)
+		elseif distance < 2.8 then 1 - ((distance - FIRST_PERSON_DIST) / 1.2)
 		else 0
 	setCharacterLocalTransparency(charAlpha)
 
@@ -125,7 +188,6 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	local desiredOffset = rotCF:VectorToWorldSpace(Vector3.new(0, 0.8 * blendT, distance))
 	local desiredPos = focusPos + desiredOffset
 
-	-- Raycast params (ignore own tank, character, and projectiles)
 	local camParams = RaycastParams.new()
 	camParams.FilterType = Enum.RaycastFilterType.Exclude
 	local ignoreList: { Instance } = { tankModel }
@@ -162,12 +224,24 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	local lookTarget = focusPos + rotCF.LookVector * 120
 	cam.CFrame = CFrame.lookAt(finalPos, lookTarget)
 
-	-- Compute exact 3D crosshair aim point
-	local aimHit = workspace:Raycast(cam.CFrame.Position, cam.CFrame.LookVector * 360, camParams)
+	-- Aim raycast: screen center when mouse-locked, or free cursor ray in unlocked third-person
+	local aimOrigin: Vector3
+	local aimDir: Vector3
+	if shouldLockCenter() then
+		aimOrigin = cam.CFrame.Position
+		aimDir = cam.CFrame.LookVector
+	else
+		local mouseLoc = UserInputService:GetMouseLocation()
+		local ray = cam:ViewportPointToRay(mouseLoc.X, mouseLoc.Y)
+		aimOrigin = ray.Origin
+		aimDir = ray.Direction
+	end
+
+	local aimHit = workspace:Raycast(aimOrigin, aimDir * 360, camParams)
 	if aimHit then
 		lastAimPos = aimHit.Position
 	else
-		lastAimPos = cam.CFrame.Position + cam.CFrame.LookVector * 300
+		lastAimPos = aimOrigin + aimDir * 300
 	end
 end
 

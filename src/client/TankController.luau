@@ -141,7 +141,7 @@ function TankController.Init()
 		if processed then
 			return
 		end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 and TankCamera.IsMouseLocked() then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 and TankCamera.IsGameplayActive() then
 			isFiring = true
 		elseif input.KeyCode == Enum.KeyCode.Space then
 			local derived = TankConfig.ComputeDerived(currentLoadout)
@@ -377,7 +377,7 @@ function TankController.Step(dt: number)
 	end
 
 	-- 4. FIRING + OPTIONAL RECOIL (0 recoil on Basic cannon)
-	if isFiring and TankCamera.IsMouseLocked() then
+	if isFiring and TankCamera.IsGameplayActive() then
 		local now = os.clock()
 		if now - lastFireTime >= derived.cooldown then
 			lastFireTime = now
