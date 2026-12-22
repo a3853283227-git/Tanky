@@ -24,6 +24,7 @@ local isFiring = false
 local lastFireTime = 0
 local lastAimSync = 0
 local lastJumpTime = 0
+local airJumpsLeft = 0
 local lastBounceTime = 0
 local externalImpulse = Vector3.zero
 
@@ -136,6 +137,85 @@ function TankController.ApplyExternalImpulse(impulse: Vector3)
 	externalImpulse += impulse
 end
 
+local function tryJump(isPressEvent: boolean)
+	if not activeTank or not activeTank.PrimaryPart then
+		return
+	end
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+
+	local chassis = activeTank.PrimaryPart
+	local derived = TankConfig.ComputeDerived(currentLoadout)
+	local isCharacterMode = activeTank:GetAttribute("EntityMode") == "Character"
+	local now = os.clock()
+
+	-- Build ground check params
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = { activeTank }
+	if localPlayer.Character then
+		table.insert(ignore, localPlayer.Character)
+	end
+	local projs = workspace:FindFirstChild("TankyProjectiles")
+	if projs then
+		table.insert(ignore, projs)
+	end
+	params.FilterDescendantsInstances = ignore
+
+	local groundHit = workspace:Raycast(chassis.Position, Vector3.new(0, -2.9, 0), params)
+
+	if isCharacterMode then
+		if now - lastJumpTime < 0.22 then
+			return
+		end
+		local jumpVel = if derived.hull.jumpPower > 0 then 68 else 54
+
+		if groundHit then
+			lastJumpTime = now
+			airJumpsLeft = if derived.hull.jumpPower > 0 then 1 else 0
+			chassis.AssemblyLinearVelocity = Vector3.new(
+				chassis.AssemblyLinearVelocity.X,
+				jumpVel,
+				chassis.AssemblyLinearVelocity.Z
+			)
+		elseif isOnWall then
+			-- Wall-kick off vertical surfaces cleanly
+			local wallNormal = surfaceNormal
+			lastJumpTime = now
+			isOnWall = false
+			surfaceNormal = Vector3.new(0, 1, 0)
+			externalImpulse += wallNormal * 24
+			chassis.AssemblyLinearVelocity = Vector3.new(
+				chassis.AssemblyLinearVelocity.X,
+				jumpVel * 0.92,
+				chassis.AssemblyLinearVelocity.Z
+			)
+		elseif isPressEvent and airJumpsLeft > 0 then
+			-- Mid-air double-jump for Spring style in Character Mode
+			lastJumpTime = now
+			airJumpsLeft -= 1
+			chassis.AssemblyLinearVelocity = Vector3.new(
+				chassis.AssemblyLinearVelocity.X,
+				jumpVel * 0.95,
+				chassis.AssemblyLinearVelocity.Z
+			)
+			TankCamera.AddShake(0.18)
+		end
+	else
+		-- Tank mode: Spring hull jump
+		if derived.hull.jumpPower > 0 and (now - lastJumpTime) >= 1.25 and groundHit then
+			lastJumpTime = now
+			chassis.AssemblyLinearVelocity = Vector3.new(
+				chassis.AssemblyLinearVelocity.X,
+				derived.hull.jumpPower,
+				chassis.AssemblyLinearVelocity.Z
+			)
+			TankCamera.AddShake(0.25)
+		end
+	end
+end
+
 function TankController.Init()
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
@@ -144,26 +224,7 @@ function TankController.Init()
 		if input.UserInputType == Enum.UserInputType.MouseButton1 and TankCamera.IsGameplayActive() then
 			isFiring = true
 		elseif input.KeyCode == Enum.KeyCode.Space then
-			local derived = TankConfig.ComputeDerived(currentLoadout)
-			if derived.hull.jumpPower > 0 and activeTank and activeTank.PrimaryPart then
-				local now = os.clock()
-				if now - lastJumpTime >= 1.25 then
-					local chassis = activeTank.PrimaryPart
-					local params = RaycastParams.new()
-					params.FilterType = Enum.RaycastFilterType.Exclude
-					params.FilterDescendantsInstances = { activeTank }
-					local groundHit = workspace:Raycast(chassis.Position, Vector3.new(0, -3.5, 0), params)
-					if groundHit then
-						lastJumpTime = now
-						chassis.AssemblyLinearVelocity = Vector3.new(
-							chassis.AssemblyLinearVelocity.X,
-							derived.hull.jumpPower,
-							chassis.AssemblyLinearVelocity.Z
-						)
-						TankCamera.AddShake(0.25)
-					end
-				end
-			end
+			tryJump(true)
 		end
 	end)
 
@@ -335,16 +396,21 @@ function TankController.Step(dt: number)
 		externalImpulse = Vector3.zero
 	end
 
-	local justJumped = (os.clock() - lastJumpTime) < 0.35
+	-- Allow holding Space to auto-hop smoothly upon landing in Character Mode
+	if activeTank:GetAttribute("EntityMode") == "Character" and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+		tryJump(false)
+	end
 
-	if isOnWall then
+	local justJumped = (os.clock() - lastJumpTime) < 0.32
+
+	if isOnWall and not justJumped then
 		linVel.MaxAxesForce = Vector3.new(150000, 150000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 14
 	elseif onRamp and not justJumped then
 		-- Hug ramp slope smoothly up and down without snagging or launching off edges
 		linVel.MaxAxesForce = Vector3.new(150000, 95000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 6
-	elseif hull.canWallHover then
+	elseif hull.canWallHover and not justJumped then
 		local ground = workspace:Raycast(curPos, Vector3.new(0, -6, 0), params)
 		local hoverY = 0
 		if ground then

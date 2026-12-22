@@ -3,9 +3,16 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.013"
+ChangelogConfig.CurrentVersion = "v0.014"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.014",
+		date = "22-12-2026",
+		notes = {
+			"Enabled full free jumping with Space across all movement styles in Character Mode (plus wall-kicks and a double-jump for Spring style).",
+		},
+	},
 	{
 		version = "v0.013",
 		date = "22-12-2026",
