@@ -3,9 +3,18 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.015"
+ChangelogConfig.CurrentVersion = "v0.016"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.016",
+		date = "22-12-2026",
+		notes = {
+			"Added a first-person gun viewmodel with R6-style arms and smooth recoil, sway, walk bob, landing dip, pump/bolt action, and right-click ADS.",
+			"Characters now stay strictly upright on ramps and play standard Roblox R15 running, jumping, and idle animations.",
+			"Shots now travel straight along your exact crosshair center line so nothing blocks clear shots except real cover.",
+		},
+	},
 	{
 		version = "v0.015",
 		date = "22-12-2026",

@@ -1,5 +1,5 @@
 --!strict
--- TankController.luau: Snappy camera-relative WASD, smooth ramps, full jumping, procedural R15/R6 run & jump animations, Giga Sniper launch, and 60 FPS client-rendered aiming.
+-- TankController.luau: Snappy camera-relative WASD, upright ramp walking, standard R15 animations, R6-arm first-person viewmodel, Giga Sniper launch, and exact crosshair firing.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,6 +10,7 @@ local TankConfig = require(Shared.TankConfig)
 local Remotes = require(Shared.Remotes)
 
 local TankCamera = require(script.Parent.TankCamera)
+local ViewmodelController = require(script.Parent.ViewmodelController)
 
 local TankController = {}
 
@@ -28,9 +29,17 @@ local airJumpsLeft = 0
 local lastBounceTime = 0
 local externalImpulse = Vector3.zero
 local gigaLaunched = false
-local walkCycle = 0
 
--- Smooth client-side interpolation cache for remote characters/tanks & bots
+-- Standard Roblox R15 animation tracks loaded from the character's built-in Animate script (zero asset uploads)
+local animBoundChar: Model? = nil
+local animTracks: {
+	idle: AnimationTrack?,
+	run: AnimationTrack?,
+	jump: AnimationTrack?,
+	fall: AnimationTrack?,
+} = {}
+local currentAnimState = ""
+
 local remoteYaws: { [Model]: { turret: number, hull: number } } = {}
 
 local function getMyTank(): Model?
@@ -77,59 +86,110 @@ local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis
 	return safeUnit(rot:VectorToWorldSpace(c), t)
 end
 
--- Procedural R15 & R6 running, jumping, and rifle-holding animation via Motor6D.Transform (zero asset uploads)
-local function animateCharacter(dt: number, horizSpeed: number, isGrounded: boolean, vertVel: number)
+local function findAnimIn(parent: Instance?, folderName: string): Animation?
+	if not parent then
+		return nil
+	end
+	local folder = parent:FindFirstChild(folderName)
+	if folder then
+		local anim = folder:FindFirstChildOfClass("Animation")
+		if anim then
+			return anim
+		end
+	end
+	return nil
+end
+
+local function ensureStandardAnimations(char: Model)
+	if animBoundChar == char then
+		return
+	end
+	animBoundChar = char
+	currentAnimState = ""
+	table.clear(animTracks)
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum then
+		return
+	end
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+
+	-- Read standard Roblox R15 animations from the character's built-in Animate script
+	local animateScript = char:FindFirstChild("Animate")
+	if animateScript and animateScript:IsA("LocalScript") then
+		animateScript.Disabled = true
+	end
+
+	local function loadOrFallback(folderName: string, fallbackId: string, looped: boolean, priority: Enum.AnimationPriority): AnimationTrack?
+		local anim = findAnimIn(animateScript, folderName)
+		if not anim then
+			anim = Instance.new("Animation")
+			anim.AnimationId = fallbackId
+		end
+		local ok, track = pcall(function()
+			return (animator :: Animator):LoadAnimation(anim :: Animation)
+		end)
+		if ok and track then
+			track.Looped = looped
+			track.Priority = priority
+			return track
+		end
+		return nil
+	end
+
+	animTracks.idle = loadOrFallback("idle", "rbxassetid://507766666", true, Enum.AnimationPriority.Idle)
+	animTracks.run = loadOrFallback("run", "rbxassetid://507767714", true, Enum.AnimationPriority.Movement)
+		or loadOrFallback("walk", "rbxassetid://507777826", true, Enum.AnimationPriority.Movement)
+	animTracks.jump = loadOrFallback("jump", "rbxassetid://507765000", false, Enum.AnimationPriority.Action)
+	animTracks.fall = loadOrFallback("fall", "rbxassetid://507767968", true, Enum.AnimationPriority.Movement)
+end
+
+local function stopAllStandardAnims()
+	for _, track in pairs(animTracks) do
+		if track and track.IsPlaying then
+			track:Stop(0.1)
+		end
+	end
+	currentAnimState = ""
+end
+
+local function stepStandardR15Animations(horizSpeed: number, isGrounded: boolean, vertVel: number)
 	local char = localPlayer.Character
 	if not char then
 		return
 	end
+	ensureStandardAnimations(char)
 
-	local isMoving = horizSpeed > 1.2
-	if isMoving and isGrounded then
-		walkCycle += dt * math.clamp(horizSpeed * 0.48, 6, 18)
+	local desiredState: string
+	if not isGrounded then
+		desiredState = if vertVel > 2 then "jump" else "fall"
+	elseif horizSpeed > 1.2 then
+		desiredState = "run"
 	else
-		walkCycle += dt * 2
+		desiredState = "idle"
 	end
 
-	local stride = if isGrounded and isMoving then math.sin(walkCycle) * 0.72 else 0
-	local kneeL = if isGrounded and isMoving then math.max(0, -math.cos(walkCycle)) * 0.55 else 0
-	local kneeR = if isGrounded and isMoving then math.max(0, math.cos(walkCycle)) * 0.55 else 0
-	local airHipL = if not isGrounded then (if vertVel > 0 then 0.52 else 0.25) else 0
-	local airHipR = if not isGrounded then (if vertVel > 0 then -0.35 else -0.18) else 0
-	local airKnee = if not isGrounded then 0.45 else 0
-
-	for _, desc in ipairs(char:GetDescendants()) do
-		if desc:IsA("Motor6D") then
-			local n = desc.Name
-			-- R15 joints
-			if n == "LeftHip" then
-				desc.Transform = CFrame.Angles(stride + airHipL, 0, 0)
-			elseif n == "RightHip" then
-				desc.Transform = CFrame.Angles(-stride + airHipR, 0, 0)
-			elseif n == "LeftKnee" then
-				desc.Transform = CFrame.Angles(-(kneeL + airKnee), 0, 0)
-			elseif n == "RightKnee" then
-				desc.Transform = CFrame.Angles(-(kneeR + airKnee * 0.6), 0, 0)
-			elseif n == "RightShoulder" then
-				-- Hold rifle cleanly forward
-				desc.Transform = CFrame.Angles(math.rad(72), 0, math.rad(-6))
-			elseif n == "RightElbow" then
-				desc.Transform = CFrame.Angles(math.rad(14), 0, 0)
-			elseif n == "LeftShoulder" then
-				local armSwing = if isGrounded and isMoving then -stride * 0.55 else 0.12
-				desc.Transform = CFrame.Angles(armSwing, 0, 0)
-			-- R6 joints
-			elseif n == "Left Hip" then
-				desc.Transform = CFrame.Angles(0, 0, -(stride + airHipL))
-			elseif n == "Right Hip" then
-				desc.Transform = CFrame.Angles(0, 0, (-stride + airHipR))
-			elseif n == "Right Shoulder" then
-				desc.Transform = CFrame.Angles(0, 0, math.rad(74))
-			elseif n == "Left Shoulder" then
-				local armSwing = if isGrounded and isMoving then stride * 0.5 else 0
-				desc.Transform = CFrame.Angles(0, 0, armSwing)
+	if desiredState ~= currentAnimState then
+		currentAnimState = desiredState
+		for name, track in pairs(animTracks) do
+			if track then
+				if name == desiredState then
+					if not track.IsPlaying then
+						track:Play(0.12)
+					end
+				elseif track.IsPlaying then
+					track:Stop(0.14)
+				end
 			end
 		end
+	end
+
+	if desiredState == "run" and animTracks.run and animTracks.run.IsPlaying then
+		animTracks.run:AdjustSpeed(math.clamp(horizSpeed / 14, 0.7, 2.2))
 	end
 end
 
@@ -192,7 +252,6 @@ function TankController.ApplyExternalImpulse(impulse: Vector3)
 	externalImpulse += impulse
 end
 
--- Giga Sniper kamikaze recoil launch: blasts you sky-high backwards right off the map even through walls behind you!
 function TankController.TriggerGigaLaunch(launchVel: Vector3)
 	if not activeTank or not activeTank.PrimaryPart then
 		return
@@ -242,6 +301,9 @@ local function tryJump(isPressEvent: boolean)
 	local projs = workspace:FindFirstChild("TankyProjectiles")
 	if projs then
 		table.insert(ignore, projs)
+	end
+	if workspace.CurrentCamera then
+		table.insert(ignore, workspace.CurrentCamera)
 	end
 	params.FilterDescendantsInstances = ignore
 
@@ -330,14 +392,20 @@ function TankController.Step(dt: number)
 	end
 
 	renderRemoteTanks(dt, activeTank)
+
+	local isADS = TankCamera.IsAimingDownSights() and activeTank ~= nil and activeTank:GetAttribute("EntityMode") == "Character" and not gigaLaunched
+	TankCamera.SetTargetFOV(ViewmodelController.GetTargetADSFov(currentLoadout.turret, isADS))
 	TankCamera.Update(dt, activeTank)
 
+	local mdx, mdy = TankCamera.ConsumeMouseDelta()
+
 	if not activeTank or not activeTank.PrimaryPart then
+		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, true, 0, false)
 		return
 	end
 
-	-- While mid-flight from Giga Sniper recoil, let physics tumble you cleanly off the map
 	if gigaLaunched or activeTank:GetAttribute("GigaLaunched") == true then
+		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, false, 0, false)
 		return
 	end
 
@@ -388,12 +456,15 @@ function TankController.Step(dt: number)
 	if projs then
 		table.insert(ignore, projs)
 	end
+	if workspace.CurrentCamera then
+		table.insert(ignore, workspace.CurrentCamera)
+	end
 	params.FilterDescendantsInstances = ignore
 
 	local curUp = chassis.CFrame.UpVector
 	local curPos = chassis.Position
 
-	-- 1. SURFACE / RAMP / WALLCLIMBER / WALL-HOVER DETECTION
+	-- 1. SURFACE / RAMP / WALLCLIMBER DETECTION
 	local targetNormal = Vector3.new(0, 1, 0)
 	local clinging = false
 	local onRamp = false
@@ -433,7 +504,7 @@ function TankController.Step(dt: number)
 	isOnWall = clinging
 	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(dt * 16, 0, 1)), Vector3.new(0, 1, 0))
 
-	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT & HULL VISUAL ROTATION
+	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT
 	local planeFwd: Vector3
 	local planeRight: Vector3
 	if isOnWall then
@@ -506,18 +577,14 @@ function TankController.Step(dt: number)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	if surfaceNormal.Y > 0.995 then
-		alignOri.CFrame = CFrame.identity
-	elseif surfaceNormal.Y >= 0.72 then
-		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 0, -1), surfaceNormal), Vector3.new(0, 0, -1))
-		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
-		local orthoFwd = safeUnit(surfaceNormal:Cross(baseRight), baseFwd)
-		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, baseRight, surfaceNormal, -orthoFwd)
-	else
+	-- Keep character/tank strictly UPRIGHT on flat floor AND walkable ramps/wedges! Only tilt on vertical walls (Wallclimber/Hover)
+	if isOnWall and surfaceNormal.Y < 0.72 then
 		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 0, -1))
 		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
 		local orthoFwd = safeUnit(surfaceNormal:Cross(baseRight), baseFwd)
 		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, baseRight, surfaceNormal, -orthoFwd)
+	else
+		alignOri.CFrame = CFrame.identity
 	end
 
 	local localHullFwd = chassis.CFrame:VectorToObjectSpace(hullForward)
@@ -526,12 +593,20 @@ function TankController.Step(dt: number)
 		hullMotor.C0 = CFrame.Angles(0, hullYaw, 0)
 	end
 
-	-- Animate character running, jumping & rifle hold in Character Mode
+	local curVel = chassis.AssemblyLinearVelocity
+	local horizSpeed = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
+
+	-- Play standard Roblox R15 walk/run/jump/idle animations in Character Mode
 	if isCharacterMode then
-		local curVel = chassis.AssemblyLinearVelocity
-		local horizSpeed = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
-		animateCharacter(dt, horizSpeed, isGrounded or isOnWall, curVel.Y)
+		stepStandardR15Animations(horizSpeed, isGrounded or isOnWall, curVel.Y)
+	else
+		stopAllStandardAnims()
 	end
+
+	-- Update first-person R6-arm gun viewmodel (only visible in First-Person Character Mode)
+	local showVM = isCharacterMode and TankCamera.IsFirstPerson() and not gigaLaunched
+	local myTeam = (activeTank:GetAttribute("Team") :: string?) or "Blue"
+	ViewmodelController.Update(dt, showVM, currentLoadout.turret, myTeam, mdx, mdy, horizSpeed, isGrounded or isOnWall, curVel.Y, isADS)
 
 	-- 3. 100% CLIENT-RENDERED AIM TOWARD 3D CROSSHAIR
 	if turretMotor then
@@ -548,24 +623,27 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	-- 4. FIRING + RECOIL (0 recoil on Assault Rifle; Giga Sniper blasts you off the map!)
+	-- 4. EXACT CROSSHAIR FIRING + VIEWMODEL RECOIL
 	if isFiring and TankCamera.IsGameplayActive() then
 		local now = os.clock()
 		if now - lastFireTime >= derived.cooldown then
 			lastFireTime = now
 			local aimPos = TankCamera.GetAimPos()
-			Remotes.Get("Fire"):FireServer(aimPos)
+			local aimOrigin, aimDir = TankCamera.GetAimRay()
+			Remotes.Get("Fire"):FireServer(aimPos, aimOrigin, aimDir)
+
+			if showVM then
+				ViewmodelController.NotifyFire(currentLoadout.turret)
+			end
 
 			if derived.turret.selfLaunchOffMap then
-				local fireDir = safeUnit(aimPos - chassis.Position, hullForward)
-				local flatBack = Vector3.new(-fireDir.X, 0, -fireDir.Z)
+				local flatBack = Vector3.new(-aimDir.X, 0, -aimDir.Z)
 				local launchDir = if flatBack.Magnitude > 0.05 then flatBack.Unit else Vector3.new(0, 0, 1)
 				TankController.TriggerGigaLaunch(launchDir * 290 + Vector3.new(0, 135, 0))
 			elseif derived.recoilImpulse > 0 then
-				local fireDir = safeUnit(aimPos - chassis.Position, hullForward)
-				local pushBack = -safeUnit(projectOnPlane(fireDir, surfaceNormal), hullForward) * (derived.recoilImpulse / derived.massScale)
+				local pushBack = -safeUnit(projectOnPlane(aimDir, surfaceNormal), hullForward) * (derived.recoilImpulse / derived.massScale)
 				externalImpulse += pushBack
-				TankCamera.AddShake(0.14 + currentLoadout.stats.Force * 0.04)
+				TankCamera.AddShake(0.12 + currentLoadout.stats.Force * 0.03)
 			end
 		end
 	end

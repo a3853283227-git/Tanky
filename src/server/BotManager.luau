@@ -210,18 +210,14 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 		brain.hullYaw = math.atan2(-moveDir.X, -moveDir.Z)
 	end
 
-	-- Drive smoothly up and down ramps
+	-- Drive smoothly up and down ramps while staying strictly upright (no awkward sideways wedge tilt!)
 	local downHit = workspace:Raycast(myPos, Vector3.new(0, -4.5, 0), navParams)
 	local botNormal = if downHit and downHit.Normal.Y >= 0.72 then downHit.Normal else Vector3.new(0, 1, 0)
 	local botOnRamp = botNormal.Y < 0.995
 
-	if botOnRamp then
-		local slopeFwd = Vector3.new(0, 0, -1) - botNormal * Vector3.new(0, 0, -1):Dot(botNormal)
-		slopeFwd = if slopeFwd.Magnitude > 0.01 then slopeFwd.Unit else Vector3.new(0, 0, -1)
-		local slopeRight = slopeFwd:Cross(botNormal).Unit
-		local orthoFwd = botNormal:Cross(slopeRight).Unit
-		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, slopeRight, botNormal, -orthoFwd)
+	alignOri.CFrame = CFrame.identity
 
+	if botOnRamp then
 		local slopeMove = moveDir - botNormal * moveDir:Dot(botNormal)
 		if slopeMove.Magnitude > 0.01 then
 			slopeMove = slopeMove.Unit * (derived.moveSpeed * globalSpeedMult * 0.85)

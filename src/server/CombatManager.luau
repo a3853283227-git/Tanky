@@ -350,7 +350,7 @@ local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, d
 	})
 end
 
-function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vector3)
+function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vector3, clientRayOrigin: Vector3?, clientRayDir: Vector3?)
 	if not rec.alive or not rec.tank then
 		return
 	end
@@ -372,14 +372,29 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 	local localAim = rec.tank.chassis.CFrame:PointToObjectSpace(aimPos)
 	rec.turretYaw = math.atan2(-localAim.X, -localAim.Z)
 
+	local chassisPos = rec.tank.chassis.Position
 	local turretCenter = (rec.tank.chassis.CFrame * CFrame.new(0, rec.tank.turretBaseY + 0.55, 0)).Position
+
+	-- Use validated crosshair ray from camera when provided so shots travel straight to exact crosshair center (only real blocks in front of crosshair can stop them!)
+	local useCrosshairRay = typeof(clientRayOrigin) == "Vector3"
+		and typeof(clientRayDir) == "Vector3"
+		and clientRayDir.Magnitude > 0.1
+		and (clientRayOrigin - chassisPos).Magnitude <= 38
 
 	for _, muzzle in ipairs(rec.tank.muzzles) do
 		local muzzleCF = computeServerMuzzleCFrame(rec, muzzle)
 		local muzzlePos = muzzleCF.Position
 
-		local centerDiff = aimPos - turretCenter
-		local baseDir = if centerDiff.Magnitude > 0.5 then centerDiff.Unit else muzzleCF.LookVector
+		local rayOrigin: Vector3
+		local baseDir: Vector3
+		if useCrosshairRay and clientRayOrigin and clientRayDir then
+			rayOrigin = clientRayOrigin
+			baseDir = clientRayDir.Unit
+		else
+			rayOrigin = turretCenter
+			local centerDiff = aimPos - turretCenter
+			baseDir = if centerDiff.Magnitude > 0.5 then centerDiff.Unit else muzzleCF.LookVector
+		end
 
 		Remotes.Get("EffectFX"):FireAllClients({
 			kind = "MuzzleFlash",
@@ -388,16 +403,16 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 		})
 
 		if tDef.pierceAll then
-			fireGigaSniper(rec, turretCenter, muzzlePos, baseDir, derived)
+			fireGigaSniper(rec, rayOrigin, muzzlePos, baseDir, derived)
 		elseif tDef.isHitscan then
 			local pellets = tDef.pellets or 1
 			local spreadDeg = tDef.spreadDeg or 0
 			for _ = 1, pellets do
 				local shotDir = applySpread(baseDir, spreadDeg)
-				fireHitscan(rec, turretCenter, muzzlePos, shotDir, derived)
+				fireHitscan(rec, rayOrigin, muzzlePos, shotDir, derived)
 			end
 		else
-			local projOrigin = if centerDiff.Magnitude < (muzzlePos - turretCenter).Magnitude then turretCenter + baseDir * 2.2 else muzzlePos
+			local projOrigin = if (aimPos - turretCenter).Magnitude < (muzzlePos - turretCenter).Magnitude then turretCenter + baseDir * 2.2 else muzzlePos
 			spawnProjectile(rec, projOrigin, baseDir, derived)
 		end
 	end
@@ -408,12 +423,12 @@ function CombatManager.Init()
 	projectilesFolder.Name = "TankyProjectiles"
 	projectilesFolder.Parent = workspace
 
-	Remotes.Get("Fire").OnServerEvent:Connect(function(player, aimPos)
+	Remotes.Get("Fire").OnServerEvent:Connect(function(player, aimPos, clientOrigin, clientDir)
 		local rec = TankManager.GetRecord(player)
 		if not rec then
 			return
 		end
-		CombatManager.FireFromRecord(rec, aimPos)
+		CombatManager.FireFromRecord(rec, aimPos, clientOrigin, clientDir)
 	end)
 
 	RunService.Heartbeat:Connect(function(dt)

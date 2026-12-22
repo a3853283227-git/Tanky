@@ -1,5 +1,5 @@
 --!strict
--- TankCamera.luau: 3D third-person camera with smooth zoom into first-person and optional free-mouse third-person mode.
+-- TankCamera.luau: Third-person & first-person camera with native Roblox sensitivity, ADS FOV zoom, exact crosshair aim ray, and 3P MouseLock toggle.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -16,8 +16,13 @@ local thirdPersonMouseLock = true
 local rmbHeld = false
 local shakeMag = 0
 local lastAimPos = Vector3.new(0, 4, -50)
+local lastAimOrigin = Vector3.new(0, 4, 0)
+local lastAimDir = Vector3.new(0, 0, -1)
 local lastFadeAlpha = -1
 local lastFadedTank: Model? = nil
+local frameDeltaX = 0
+local frameDeltaY = 0
+local targetFov = 70
 
 -- Matches Roblox's native CameraInput mouse scale (input.Delta is already scaled by UserGameSettings.MouseSensitivity)
 local YAW_SENSITIVITY = math.rad(0.5)
@@ -105,8 +110,11 @@ function TankCamera.Init()
 	UserInputService.InputChanged:Connect(function(input, processed)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
 			if shouldLockCenter() or (not overlayOpen and rmbHeld) then
-				yaw -= input.Delta.X * YAW_SENSITIVITY
-				pitch = math.clamp(pitch - input.Delta.Y * PITCH_SENSITIVITY, MIN_PITCH, MAX_PITCH)
+				local adsSlow = if isFirstPerson() and rmbHeld then 0.65 else 1.0
+				yaw -= input.Delta.X * YAW_SENSITIVITY * adsSlow
+				pitch = math.clamp(pitch - input.Delta.Y * PITCH_SENSITIVITY * adsSlow, MIN_PITCH, MAX_PITCH)
+				frameDeltaX += input.Delta.X
+				frameDeltaY += input.Delta.Y
 			end
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 			local step = if distance < 6 then 1.2 else 2.2
@@ -142,8 +150,27 @@ function TankCamera.IsMouseLocked(): boolean
 	return shouldLockCenter()
 end
 
+function TankCamera.IsFirstPerson(): boolean
+	return isFirstPerson()
+end
+
+function TankCamera.IsAimingDownSights(): boolean
+	return isFirstPerson() and rmbHeld and not overlayOpen
+end
+
 function TankCamera.IsGameplayActive(): boolean
 	return not overlayOpen
+end
+
+function TankCamera.SetTargetFOV(fov: number)
+	targetFov = fov
+end
+
+function TankCamera.ConsumeMouseDelta(): (number, number)
+	local dx, dy = frameDeltaX, frameDeltaY
+	frameDeltaX = 0
+	frameDeltaY = 0
+	return dx, dy
 end
 
 function TankCamera.AddShake(amount: number)
@@ -162,11 +189,18 @@ function TankCamera.GetAimPos(): Vector3
 	return lastAimPos
 end
 
+function TankCamera.GetAimRay(): (Vector3, Vector3)
+	return lastAimOrigin, lastAimDir
+end
+
 function TankCamera.Update(dt: number, tankModel: Model?)
 	local cam = workspace.CurrentCamera
 	if not cam then
 		return
 	end
+
+	-- Smooth FOV zoom for first-person ADS
+	cam.FieldOfView += (targetFov - cam.FieldOfView) * math.clamp(dt * 14, 0, 1)
 
 	if not tankModel or not tankModel.PrimaryPart then
 		setOwnVisibility(nil, 0)
@@ -178,7 +212,6 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 
 	local chassis = tankModel.PrimaryPart
 
-	-- Commander eye position (first-person anchor) vs elevated third-person pivot
 	local head = localPlayer.Character and localPlayer.Character:FindFirstChild("Head")
 	local eyePos = if head and head:IsA("BasePart")
 		then head.Position + Vector3.new(0, 0.35, 0)
@@ -201,7 +234,7 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 
 	local camParams = RaycastParams.new()
 	camParams.FilterType = Enum.RaycastFilterType.Exclude
-	local ignoreList: { Instance } = { tankModel }
+	local ignoreList: { Instance } = { tankModel, cam }
 	if localPlayer.Character then
 		table.insert(ignoreList, localPlayer.Character)
 	end
@@ -235,7 +268,7 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	local lookTarget = focusPos + rotCF.LookVector * 120
 	cam.CFrame = CFrame.lookAt(finalPos, lookTarget)
 
-	-- Aim raycast: screen center when mouse-locked, or free cursor ray in unlocked third-person
+	-- Exact crosshair aim ray
 	local aimOrigin: Vector3
 	local aimDir: Vector3
 	if shouldLockCenter() then
@@ -247,6 +280,9 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 		aimOrigin = ray.Origin
 		aimDir = ray.Direction
 	end
+
+	lastAimOrigin = aimOrigin
+	lastAimDir = aimDir
 
 	local aimHit = workspace:Raycast(aimOrigin, aimDir * 540, camParams)
 	local worldDist = if aimHit and aimHit.Distance >= 2.0 then aimHit.Distance else 480
