@@ -134,6 +134,11 @@ local function refreshDrawerVisuals()
 	end
 end
 
+local function pushLiveLoadout()
+	refreshDrawerVisuals()
+	Remotes.Get("UpdateLoadout"):FireServer(draftLoadout)
+end
+
 local function syncOverlayLock()
 	local anyOpen = drawerOpen or adminOpen
 	crosshairFrame.Visible = not anyOpen
@@ -504,7 +509,7 @@ function LoadoutUI.Init()
 			makeCorner(btn, 6)
 			btn.MouseButton1Click:Connect(function()
 				onPick(item.id)
-				refreshDrawerVisuals()
+				pushLiveLoadout()
 			end)
 			store[item.id] = btn
 		end
@@ -612,7 +617,7 @@ function LoadoutUI.Init()
 			local cur = (draftLoadout.stats :: any)[entry.id] or 0
 			if cur > TankConfig.STAT_MIN then
 				(draftLoadout.stats :: any)[entry.id] = cur - 1
-				refreshDrawerVisuals()
+				pushLiveLoadout()
 			end
 		end)
 
@@ -620,31 +625,15 @@ function LoadoutUI.Init()
 			local cur = (draftLoadout.stats :: any)[entry.id] or 0
 			if cur < TankConfig.STAT_MAX and getUsedPoints(draftLoadout.stats) < TankConfig.STAT_BUDGET then
 				(draftLoadout.stats :: any)[entry.id] = cur + 1
-				refreshDrawerVisuals()
+				pushLiveLoadout()
 			end
 		end)
 	end
 
-	-- Apply & Close buttons
-	local applyBtn = Instance.new("TextButton")
-	applyBtn.Size = UDim2.new(0.62, -16, 0, 38)
-	applyBtn.Position = UDim2.new(0, 14, 1, -48)
-	applyBtn.BackgroundColor3 = Color3.fromRGB(48, 198, 128)
-	applyBtn.Text = "Apply"
-	applyBtn.TextColor3 = Color3.new(1, 1, 1)
-	applyBtn.Font = Enum.Font.GothamBlack
-	applyBtn.TextSize = 14
-	applyBtn.BorderSizePixel = 0
-	applyBtn.Parent = drawerFrame
-	makeCorner(applyBtn, 8)
-	applyBtn.MouseButton1Click:Connect(function()
-		Remotes.Get("UpdateLoadout"):FireServer(draftLoadout)
-		setDrawerOpen(false)
-	end)
-
+	-- Close button (changes apply instantaneously)
 	local closeBtn = Instance.new("TextButton")
-	closeBtn.Size = UDim2.new(0.38, -16, 0, 38)
-	closeBtn.Position = UDim2.new(0.62, 6, 1, -48)
+	closeBtn.Size = UDim2.new(1, -28, 0, 38)
+	closeBtn.Position = UDim2.new(0, 14, 1, -48)
 	closeBtn.BackgroundColor3 = Color3.fromRGB(64, 72, 88)
 	closeBtn.Text = "Close [B]"
 	closeBtn.TextColor3 = Color3.new(1, 1, 1)

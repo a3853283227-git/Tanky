@@ -533,18 +533,33 @@ function TankManager.Init()
 		end
 	end)
 
-	-- Live loadout & statpoint updates
+	-- Live instant loadout & statpoint updates (only rebuild 3D tank when visual geometry changes)
 	Remotes.Get("UpdateLoadout").OnServerEvent:Connect(function(player, rawLoadout)
 		local rec = records[player]
 		if not rec then
 			return
 		end
-		rec.loadout = TankConfig.SanitizeLoadout(rawLoadout, rec.level)
-		if rec.alive and rec.tank then
+		local prev = rec.loadout
+		local nextLoadout = TankConfig.SanitizeLoadout(rawLoadout, rec.level)
+		rec.loadout = nextLoadout
+
+		local needsVisualRebuild = prev.shape ~= nextLoadout.shape
+			or prev.hull ~= nextLoadout.hull
+			or prev.turret ~= nextLoadout.turret
+			or prev.stats.Armor ~= nextLoadout.stats.Armor
+			or prev.stats.BulletSize ~= nextLoadout.stats.BulletSize
+			or prev.stats.Force ~= nextLoadout.stats.Force
+
+		if rec.alive and rec.tank and needsVisualRebuild then
 			local curPos = rec.tank.chassis.Position
 			local ratio = rec.hp / math.max(1, rec.maxHP)
 			TankManager.SpawnTank(player, CFrame.new(curPos) * CFrame.Angles(0, rec.turretYaw, 0), ratio)
 		else
+			local derived = TankConfig.ComputeDerived(nextLoadout)
+			local ratio = rec.hp / math.max(1, rec.maxHP)
+			rec.maxHP = derived.maxHP
+			rec.hp = math.clamp(rec.maxHP * ratio, 1, rec.maxHP)
+			updateOverheadBar(rec)
 			pushState(rec)
 		end
 	end)

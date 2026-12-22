@@ -3,9 +3,16 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.007"
+ChangelogConfig.CurrentVersion = "v0.008"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.008",
+		date = "22-12-2026",
+		notes = {
+			"Removed the Apply button — all loadout and statpoint changes now apply instantaneously.",
+		},
+	},
 	{
 		version = "v0.007",
 		date = "22-12-2026",
