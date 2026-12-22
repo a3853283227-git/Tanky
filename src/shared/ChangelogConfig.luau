@@ -3,9 +3,16 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.011"
+ChangelogConfig.CurrentVersion = "v0.012"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.012",
+		date = "22-12-2026",
+		notes = {
+			"Added a solid gap-free tank hitbox and BulletSize-scaled Spherecast hit detection so shots reliably connect with enemy tanks and bots instead of slipping past to the ground behind them.",
+		},
+	},
 	{
 		version = "v0.011",
 		date = "22-12-2026",

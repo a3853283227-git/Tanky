@@ -249,7 +249,33 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	end
 
 	local aimHit = workspace:Raycast(aimOrigin, aimDir * 540, camParams)
-	if aimHit and aimHit.Distance >= 2.0 then
+	local worldDist = if aimHit and aimHit.Distance >= 2.0 then aimHit.Distance else 480
+
+	-- Check enemy tank hitboxes with a generous spherecast before falling back to ground behind them
+	local enemyAimPos: Vector3? = nil
+	local tanksFolder = workspace:FindFirstChild("TankyTanks")
+	if tanksFolder then
+		local myTeam = tankModel:GetAttribute("Team")
+		local enemyModels: { Instance } = {}
+		for _, m in ipairs(tanksFolder:GetChildren()) do
+			if m:IsA("Model") and m ~= tankModel and m:GetAttribute("Team") ~= myTeam then
+				table.insert(enemyModels, m)
+			end
+		end
+		if #enemyModels > 0 then
+			local tankParams = RaycastParams.new()
+			tankParams.FilterType = Enum.RaycastFilterType.Include
+			tankParams.FilterDescendantsInstances = enemyModels
+			local tankHit = workspace:Spherecast(aimOrigin, 0.9, aimDir * worldDist, tankParams)
+			if tankHit and tankHit.Distance >= 2.0 and tankHit.Distance <= worldDist + 1.5 then
+				enemyAimPos = tankHit.Position
+			end
+		end
+	end
+
+	if enemyAimPos then
+		lastAimPos = enemyAimPos
+	elseif aimHit and aimHit.Distance >= 2.0 then
 		lastAimPos = aimHit.Position
 	else
 		lastAimPos = aimOrigin + aimDir * 480

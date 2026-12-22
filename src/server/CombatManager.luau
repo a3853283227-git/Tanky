@@ -121,61 +121,103 @@ local function explodeSplash(owner: TankManager.PlayerRecord, center: Vector3, r
 end
 
 -- True instant hitscan for direct cannons (Basic, Twin, Ricochet, Drill)
--- Raycasts from rayOrigin (turret pivot, never past close targets/walls) while drawing tracer from visualOrigin (muzzle tip)
+-- Uses precise raycast for walls (fits cleanly through carved holes) + BulletSize-scaled Spherecast against enemy tanks so shots never pass through moving bots
 local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, visualOrigin: Vector3, direction: Vector3, derived: any)
 	local palette = TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue
 	local tDef = derived.turret
 	local rad = derived.bulletRadius
 	local carveRadius = getCarveRadius(tDef, rad)
 	local tracerThickness = math.clamp(rad * 0.48, 0.28, 0.85)
+	local tankHitRadius = math.max(1.25, rad * 1.2)
 
 	local segStart = rayOrigin
 	local tracerStart = visualOrigin
 	local dir = direction.Unit
 	local bouncesLeft = tDef.bounces
 	local pierceLeft = tDef.pierceWalls
-	local params = makeExcludeParams(rec)
+	local worldParams = makeExcludeParams(rec)
+
+	local tanksFolder = workspace:FindFirstChild("TankyTanks")
+
+	local function spherecastEnemyTank(origin: Vector3, unitDir: Vector3, maxDist: number): (RaycastResult?, TankManager.PlayerRecord?)
+		if not tanksFolder or maxDist <= 0.2 then
+			return nil, nil
+		end
+		local enemies: { Instance } = {}
+		for _, m in ipairs(tanksFolder:GetChildren()) do
+			if m:IsA("Model") and m ~= (rec.tank and rec.tank.model) and m:GetAttribute("Team") ~= rec.team then
+				table.insert(enemies, m)
+			end
+		end
+		if #enemies == 0 then
+			return nil, nil
+		end
+		local tankParams = RaycastParams.new()
+		tankParams.FilterType = Enum.RaycastFilterType.Include
+		tankParams.FilterDescendantsInstances = enemies
+		local hit = workspace:Spherecast(origin, tankHitRadius, unitDir * maxDist, tankParams)
+		if hit then
+			local targetRec = TankManager.GetRecordFromPart(hit.Instance)
+			if targetRec and targetRec ~= rec and targetRec.alive and targetRec.team ~= rec.team then
+				return hit, targetRec
+			end
+		end
+		return nil, nil
+	end
 
 	for _ = 1, (1 + tDef.bounces + tDef.pierceWalls + 1) do
-		local result = workspace:Raycast(segStart, dir * MAX_HITSCAN_RANGE, params)
-		if not result then
+		local worldHit = workspace:Raycast(segStart, dir * MAX_HITSCAN_RANGE, worldParams)
+		local checkDist = if worldHit then worldHit.Distance else MAX_HITSCAN_RANGE
+
+		-- Always check bullet-sized Spherecast against enemy tanks up to the nearest wall/surface
+		local enemyHit, enemyRec = spherecastEnemyTank(segStart, dir, checkDist)
+		if enemyHit and enemyRec then
+			local hitPos = enemyHit.Position
+			local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
+			fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
+
+			local kbDir = (dir + Vector3.new(0, 0.25, 0)).Unit
+			TankManager.DamageTank(enemyRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
+			Remotes.Get("EffectFX"):FireAllClients({
+				kind = "Impact",
+				position = hitPos,
+				color = palette.shot,
+			})
+			break
+		end
+
+		if not worldHit then
 			fireTracer(tracerStart, segStart + dir * 240, palette.shot, tracerThickness)
 			break
 		end
 
-		local hitPart = result.Instance
-		local hitPos = result.Position
-		local hitNormal = result.Normal
+		local hitPart = worldHit.Instance
+		local hitPos = worldHit.Position
+		local hitNormal = worldHit.Normal
 
-		-- Never hit own tank or own character even if a welded part slips through
-		local targetRec = TankManager.GetRecordFromPart(hitPart)
-		if targetRec == rec then
-			segStart = hitPos + dir * 1.5
-			continue
-		end
-
-		-- If hit is closer than the barrel tip, draw tracer from turret center so it never shoots backwards
-		local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
-		fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
-
-		-- Enemy tank hit
-		if targetRec then
-			if targetRec.team ~= rec.team then
+		-- Never hit own tank or allied tank
+		local hitRec = TankManager.GetRecordFromPart(hitPart)
+		if hitRec then
+			if hitRec == rec or hitRec.team == rec.team then
+				segStart = hitPos + dir * 1.5
+				tracerStart = segStart
+				continue
+			else
+				local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
+				fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
 				local kbDir = (dir + Vector3.new(0, 0.25, 0)).Unit
-				TankManager.DamageTank(targetRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
+				TankManager.DamageTank(hitRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
 				Remotes.Get("EffectFX"):FireAllClients({
 					kind = "Impact",
 					position = hitPos,
 					color = palette.shot,
 				})
 				break
-			else
-				-- Pass cleanly past allied tank
-				segStart = hitPos + dir * 1.5
-				tracerStart = segStart
-				continue
 			end
 		end
+
+		local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
+		fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
 
 		local isDestructible = hitPart:GetAttribute("Destructible") == true
 

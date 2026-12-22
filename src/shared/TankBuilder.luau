@@ -105,6 +105,22 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.05, 1, 1)
 	weld(chassis, collider)
 
+	-- Unified gap-free arcade hitbox covering full hull, turret & commander height (non-colliding, queryable for crisp aiming & hitscan)
+	local hitboxHeight = 5.2
+	local hitboxDiameter = 7.0 * armorScale
+	local hitbox = makePart({
+		name = "TankHitbox",
+		size = Vector3.new(hitboxHeight, hitboxDiameter, hitboxDiameter),
+		cframe = rootCF * CFrame.new(0, (hitboxHeight - chassisHeight) * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		color = palette.primary,
+		shape = Enum.PartType.Cylinder,
+		canCollide = false,
+		massless = true,
+		transparency = 1,
+		parent = model,
+	})
+	weld(chassis, hitbox)
+
 	-- Physics attachments for movement & surface alignment
 	local rootAtt = Instance.new("Attachment")
 	rootAtt.Name = "RootAttachment"
