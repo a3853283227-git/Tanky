@@ -1,5 +1,5 @@
 --!strict
--- ViewmodelController.luau: First-person camera-attached gun viewmodel with R6-style arms and 60 FPS spring animations (recoil, sway, walk bob, landing dip, pump/bolt cycle, equip, ADS).
+-- ViewmodelController.luau: First-person camera viewmodel using the player's real Roblox R6 arms (Shirt + BodyColors), 6 detailed 3D guns, ADS, slide tilt, and barrel muzzle world position.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -21,14 +21,17 @@ local RED_DOT = Color3.fromRGB(235, 76, 68)
 
 local vmModel: Model? = nil
 local vmRoot: Part? = nil
+local vmMuzzleOffset: CFrame = CFrame.new(0, 0.08, -2.5)
 local pumpPart: Part? = nil
 local pumpBaseOffset: CFrame? = nil
+local leftArmPart: Part? = nil
+local leftArmBaseOffset: CFrame? = nil
 local boltPart: Part? = nil
 local boltBaseOffset: CFrame? = nil
 local currentWeaponId = ""
 local currentTeam = "Blue"
 
--- Spring states for silky procedural FPS animations
+-- Spring states
 local recoilZ = 0
 local recoilZVel = 0
 local recoilPitch = 0
@@ -44,6 +47,7 @@ local landDip = 0
 local landDipVel = 0
 local equipProgress = 1
 local adsAlpha = 0
+local slideAlpha = 0
 local pumpPhase = 0
 local boltKick = 0
 local reloadTilt = 0
@@ -103,21 +107,6 @@ local WEAPON_OFFSETS: { [string]: WeaponOffsets } = {
 	},
 }
 
-local function getSkinColor(): Color3
-	local char = localPlayer.Character
-	if char then
-		local bc = char:FindFirstChildOfClass("BodyColors")
-		if bc then
-			return bc.RightArmColor3
-		end
-		local head = char:FindFirstChild("Head")
-		if head and head:IsA("BasePart") then
-			return head.Color
-		end
-	end
-	return Color3.fromRGB(224, 192, 162)
-end
-
 local function makeVMPart(name: string, size: Vector3, offset: CFrame, color: Color3, mat: Enum.Material?, shape: Enum.PartType?, parent: Instance, root: Part): Part
 	local p = Instance.new("Part")
 	p.Name = name
@@ -145,9 +134,77 @@ local function destroyViewmodel()
 		vmRoot = nil
 		pumpPart = nil
 		pumpBaseOffset = nil
+		leftArmPart = nil
+		leftArmBaseOffset = nil
 		boltPart = nil
 		boltBaseOffset = nil
 	end
+end
+
+-- Builds real Roblox R6 arms inside the viewmodel model using the player's actual Shirt & BodyColors
+local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
+	local char = localPlayer.Character
+
+	-- R6 Humanoid enables Roblox's authentic Shirt sleeve & BodyColors rendering on "Left Arm" & "Right Arm"
+	local hum = Instance.new("Humanoid")
+	hum.Name = "VMHumanoid"
+	hum.RigType = Enum.HumanoidRigType.R6
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	hum.EvaluateStateMachine = false
+	hum.Parent = m
+
+	-- Hidden Torso required so Roblox R6 Shirt renderer maps arm sleeves cleanly
+	local torso = Instance.new("Part")
+	torso.Name = "Torso"
+	torso.Size = Vector3.new(2, 2, 1)
+	torso.Transparency = 1
+	torso.Anchored = true
+	torso.CanCollide = false
+	torso.CanQuery = false
+	torso.CanTouch = false
+	torso.CastShadow = false
+	torso.CFrame = root.CFrame * CFrame.new(0, -1.6, 1.5)
+	torso.Parent = m
+	torso:SetAttribute("RelCF", CFrame.new(0, -1.6, 1.5))
+
+	local leftColor = Color3.fromRGB(224, 192, 162)
+	local rightColor = Color3.fromRGB(224, 192, 162)
+
+	if char then
+		local bc = char:FindFirstChildOfClass("BodyColors")
+		if bc then
+			leftColor = bc.LeftArmColor3
+			rightColor = bc.RightArmColor3
+			local bcClone = bc:Clone()
+			bcClone.Parent = m
+		else
+			local la = char:FindFirstChild("LeftUpperArm") or char:FindFirstChild("Left Arm")
+			local ra = char:FindFirstChild("RightUpperArm") or char:FindFirstChild("Right Arm")
+			if la and la:IsA("BasePart") then
+				leftColor = la.Color
+			end
+			if ra and ra:IsA("BasePart") then
+				rightColor = ra.Color
+			end
+		end
+
+		local shirt = char:FindFirstChildOfClass("Shirt")
+		if shirt then
+			local shirtClone = shirt:Clone()
+			shirtClone.Parent = m
+		end
+	end
+
+	-- Classic R6 arm orientation: +Y is shoulder (back toward camera), -Y is hand (forward gripping weapon)
+	-- So CFrame.Angles(rad(90), 0, 0) points hand straight forward (-Z) and sleeve back (+Z)!
+	local rightArmOff = CFrame.new(0.32, -0.46, 0.78) * CFrame.Angles(math.rad(82), math.rad(-14), math.rad(8))
+	makeVMPart("Right Arm", Vector3.new(0.62, 1.85, 0.62), rightArmOff, rightColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
+
+	local leftZ = if weaponId == "SMG" then 0.25 elseif weaponId == "GigaSniper" then -0.35 elseif weaponId == "Shotgun" then -0.25 else -0.1
+	local leftArmOff = CFrame.new(-0.46, -0.42, leftZ) * CFrame.Angles(math.rad(84), math.rad(34), math.rad(-12))
+	leftArmBaseOffset = leftArmOff
+	leftArmPart = makeVMPart("Left Arm", Vector3.new(0.62, 1.85, 0.62), leftArmOff, leftColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
 end
 
 local function buildViewmodel(weaponId: string, teamName: string)
@@ -159,8 +216,6 @@ local function buildViewmodel(weaponId: string, teamName: string)
 	end
 
 	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
-	local skinCol = getSkinColor()
-	local sleeveCol = palette.secondary
 
 	local m = Instance.new("Model")
 	m.Name = "FPSViewmodel"
@@ -182,17 +237,10 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		return makeVMPart(name, size, off, col, mat, shape, m, root)
 	end
 
-	-- CLASSIC R6 BLOCKY ARMS (clean 2-arm rig with sleeves & skin hands — crisp classic Roblox FPS look!)
-	-- Right arm holding pistol grip / stock
-	add("R6RightSleeve", Vector3.new(0.46, 0.46, 1.35), CFrame.new(0.32, -0.42, 0.85) * CFrame.Angles(math.rad(-14), math.rad(14), math.rad(-6)), sleeveCol, Enum.Material.Fabric)
-	add("R6RightHand", Vector3.new(0.42, 0.42, 0.42), CFrame.new(0.14, -0.28, 0.22) * CFrame.Angles(math.rad(-14), math.rad(14), 0), skinCol, Enum.Material.SmoothPlastic)
+	-- Real player Roblox R6 arms (with live Shirt & BodyColors)
+	buildRealPlayerR6Arms(m, root, weaponId)
 
-	-- Left arm supporting handguard / pump
-	local leftZ = if weaponId == "SMG" then -0.45 elseif weaponId == "GigaSniper" then -1.15 else -0.82
-	add("R6LeftSleeve", Vector3.new(0.46, 0.46, 1.55), CFrame.new(-0.56, -0.34, leftZ + 0.72) * CFrame.Angles(math.rad(-10), math.rad(-32), math.rad(10)), sleeveCol, Enum.Material.Fabric)
-	add("R6LeftHand", Vector3.new(0.42, 0.42, 0.42), CFrame.new(-0.12, -0.18, leftZ) * CFrame.Angles(math.rad(-10), math.rad(-26), 0), skinCol, Enum.Material.SmoothPlastic)
-
-	-- DETAILED 3D FIREARM GEOMETRY
+	-- Detailed 3D firearms
 	if weaponId == "SMG" then
 		add("Receiver", Vector3.new(0.28, 0.36, 1.35), CFrame.new(0, 0, -0.15), GUNMETAL, Enum.Material.Metal)
 		boltBaseOffset = CFrame.new(0.15, 0.06, -0.1)
@@ -200,12 +248,12 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		add("Grip", Vector3.new(0.22, 0.44, 0.24), CFrame.new(0, -0.32, 0.22) * CFrame.Angles(math.rad(15), 0, 0), POLYMER, Enum.Material.SmoothPlastic)
 		add("StickMag", Vector3.new(0.18, 0.76, 0.22), CFrame.new(0, -0.45, -0.42) * CFrame.Angles(math.rad(-10), 0, 0), DARK_STEEL, Enum.Material.Metal)
 		add("Suppressor", Vector3.new(0.85, 0.2, 0.2), CFrame.new(0, 0.05, -1.18) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		-- Open reflex sight
 		add("SightBase", Vector3.new(0.22, 0.06, 0.34), CFrame.new(0, 0.21, -0.1), DARK_STEEL, Enum.Material.Metal)
 		add("SightFrameL", Vector3.new(0.03, 0.2, 0.06), CFrame.new(-0.1, 0.32, -0.1), DARK_STEEL, Enum.Material.Metal)
 		add("SightFrameR", Vector3.new(0.03, 0.2, 0.06), CFrame.new(0.1, 0.32, -0.1), DARK_STEEL, Enum.Material.Metal)
 		add("SightTop", Vector3.new(0.23, 0.03, 0.06), CFrame.new(0, 0.42, -0.1), DARK_STEEL, Enum.Material.Metal)
 		add("RedDot", Vector3.new(0.025, 0.025, 0.025), CFrame.new(0, 0.33, -0.1), RED_DOT, Enum.Material.Neon)
+		vmMuzzleOffset = CFrame.new(0, 0.05, -1.65)
 	elseif weaponId == "Shotgun" then
 		add("Receiver", Vector3.new(0.3, 0.38, 1.25), CFrame.new(0, 0, -0.05), GUNMETAL, Enum.Material.Metal)
 		add("Stock", Vector3.new(0.26, 0.38, 0.9), CFrame.new(0, -0.08, 0.9) * CFrame.Angles(math.rad(-8), 0, 0), WOOD_GRIP, Enum.Material.Wood)
@@ -216,6 +264,7 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		add("FrontBead", Vector3.new(0.05, 0.07, 0.05), CFrame.new(0, 0.23, -2.52), Color3.fromRGB(224, 184, 92), Enum.Material.Metal)
 		add("RearSightL", Vector3.new(0.05, 0.08, 0.1), CFrame.new(-0.08, 0.23, 0.2), DARK_STEEL, Enum.Material.Metal)
 		add("RearSightR", Vector3.new(0.05, 0.08, 0.1), CFrame.new(0.08, 0.23, 0.2), DARK_STEEL, Enum.Material.Metal)
+		vmMuzzleOffset = CFrame.new(0, 0.11, -2.7)
 	elseif weaponId == "PiercingDMR" then
 		add("Receiver", Vector3.new(0.28, 0.38, 1.55), CFrame.new(0, 0, -0.1), GUNMETAL, Enum.Material.Metal)
 		boltBaseOffset = CFrame.new(0.16, 0.07, -0.05)
@@ -223,10 +272,10 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		add("Handguard", Vector3.new(0.28, 0.28, 1.35), CFrame.new(0, 0.03, -1.45), DARK_STEEL, Enum.Material.Metal)
 		add("Barrel", Vector3.new(1.35, 0.14, 0.14), CFrame.new(0, 0.06, -2.72) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
 		add("BoxMag", Vector3.new(0.2, 0.52, 0.38), CFrame.new(0, -0.4, -0.4), DARK_STEEL, Enum.Material.Metal)
-		-- Mid-range scope (hollow ring look when ADS)
 		add("ScopeMount", Vector3.new(0.16, 0.12, 0.72), CFrame.new(0, 0.24, -0.15), DARK_STEEL, Enum.Material.Metal)
 		add("ScopeTube", Vector3.new(1.15, 0.28, 0.28), CFrame.new(0, 0.42, -0.22) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
 		add("ScopeFrontLens", Vector3.new(0.05, 0.23, 0.23), CFrame.new(0, 0.42, -0.8) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
+		vmMuzzleOffset = CFrame.new(0, 0.06, -3.45)
 	elseif weaponId == "GrenadeLauncher" then
 		add("Frame", Vector3.new(0.38, 0.44, 1.25), CFrame.new(0, 0.02, -0.05), GUNMETAL, Enum.Material.Metal)
 		add("Drum", Vector3.new(0.68, 0.84, 0.84), CFrame.new(0, -0.08, -0.58) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
@@ -234,6 +283,7 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		add("MuzzleCollar", Vector3.new(0.18, 0.48, 0.48), CFrame.new(0, 0.09, -2.14) * CFrame.Angles(0, math.rad(90), 0), palette.accent, Enum.Material.Metal, Enum.PartType.Cylinder)
 		add("LeafSightL", Vector3.new(0.04, 0.22, 0.06), CFrame.new(-0.12, 0.34, -0.9), DARK_STEEL, Enum.Material.Metal)
 		add("LeafSightR", Vector3.new(0.04, 0.22, 0.06), CFrame.new(0.12, 0.34, -0.9), DARK_STEEL, Enum.Material.Metal)
+		vmMuzzleOffset = CFrame.new(0, 0.09, -2.3)
 	elseif weaponId == "GigaSniper" then
 		add("HeavyReceiver", Vector3.new(0.42, 0.56, 2.0), CFrame.new(0, 0.02, -0.25), DARK_STEEL, Enum.Material.Metal)
 		boltBaseOffset = CFrame.new(0.24, 0.1, 0.1)
@@ -244,6 +294,7 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		add("HazardBand", Vector3.new(0.64, 0.12, 0.2), CFrame.new(0, 0.1, -5.0), Color3.fromRGB(196, 118, 42), Enum.Material.Metal)
 		add("MegaScope", Vector3.new(1.6, 0.38, 0.38), CFrame.new(0, 0.52, -0.35) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
 		add("ScopeGlass", Vector3.new(0.06, 0.32, 0.32), CFrame.new(0, 0.52, -1.16) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
+		vmMuzzleOffset = CFrame.new(0, 0.1, -5.7)
 	else -- AssaultRifle
 		add("Receiver", Vector3.new(0.28, 0.38, 1.4), CFrame.new(0, 0, -0.1), GUNMETAL, Enum.Material.Metal)
 		boltBaseOffset = CFrame.new(0.15, 0.06, -0.1)
@@ -251,12 +302,12 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		add("Handguard", Vector3.new(0.26, 0.28, 1.05), CFrame.new(0, 0.02, -1.28), POLYMER, Enum.Material.SmoothPlastic)
 		add("CurvedMag", Vector3.new(0.2, 0.65, 0.3), CFrame.new(0, -0.44, -0.42) * CFrame.Angles(math.rad(-14), 0, 0), DARK_STEEL, Enum.Material.Metal)
 		add("Barrel", Vector3.new(0.95, 0.14, 0.14), CFrame.new(0, 0.05, -2.2) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		-- Tactical reflex optic
 		add("OpticBase", Vector3.new(0.22, 0.06, 0.42), CFrame.new(0, 0.22, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("OpticL", Vector3.new(0.03, 0.2, 0.08), CFrame.new(-0.1, 0.33, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("OpticR", Vector3.new(0.03, 0.2, 0.08), CFrame.new(0.1, 0.33, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("OpticTop", Vector3.new(0.23, 0.03, 0.08), CFrame.new(0, 0.43, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("RedDot", Vector3.new(0.024, 0.024, 0.024), CFrame.new(0, 0.34, -0.12), RED_DOT, Enum.Material.Neon)
+		vmMuzzleOffset = CFrame.new(0, 0.05, -2.75)
 	end
 
 	m.Parent = cam
@@ -265,6 +316,13 @@ local function buildViewmodel(weaponId: string, teamName: string)
 	currentWeaponId = weaponId
 	currentTeam = teamName
 	equipProgress = 0
+end
+
+function ViewmodelController.GetMuzzleWorldPosition(): Vector3?
+	if vmRoot and vmModel and vmModel.Parent then
+		return (vmRoot.CFrame * vmMuzzleOffset).Position
+	end
+	return nil
 end
 
 function ViewmodelController.NotifyFire(weaponId: string)
@@ -301,7 +359,8 @@ function ViewmodelController.Update(
 	horizSpeed: number,
 	isGrounded: boolean,
 	vertVel: number,
-	isAimingDownSights: boolean
+	isAimingDownSights: boolean,
+	isSliding: boolean
 )
 	if not visible then
 		if vmModel then
@@ -325,13 +384,11 @@ function ViewmodelController.Update(
 
 	local safeDt = math.min(dt, 0.05)
 
-	-- Landing dip spring when touching down after jump
 	if isGrounded and not wasGrounded then
 		landDipVel -= math.clamp(math.abs(vertVel) * 0.08, 1.5, 5.5)
 	end
 	wasGrounded = isGrounded
 
-	-- Damped harmonic springs for ultra-crisp recoil & landing recovery
 	local stiff = 165
 	local damp = 18
 
@@ -351,23 +408,22 @@ function ViewmodelController.Update(
 	landDipVel += al * safeDt
 	landDip = math.clamp(landDip + landDipVel * safeDt, -0.35, 0.2)
 
-	-- Smooth ADS interpolation
 	local targetADS = if isAimingDownSights then 1 else 0
 	adsAlpha += (targetADS - adsAlpha) * math.clamp(safeDt * 14, 0, 1)
 
-	-- Equip raise animation
+	local targetSlide = if isSliding then 1 else 0
+	slideAlpha += (targetSlide - slideAlpha) * math.clamp(safeDt * 12, 0, 1)
+
 	equipProgress = math.min(1, equipProgress + safeDt * 4.5)
 	local equipEase = 1 - (1 - equipProgress) ^ 3
 
-	-- Mouse sway (reduced cleanly while ADS)
 	local swayMult = 1 - adsAlpha * 0.72
 	local targetSwayX = math.clamp(-mouseDeltaX * 0.0028, -0.12, 0.12) * swayMult
 	local targetSwayY = math.clamp(mouseDeltaY * 0.0028, -0.1, 0.1) * swayMult
 	swayX += (targetSwayX - swayX) * math.clamp(safeDt * 12, 0, 1)
 	swayY += (targetSwayY - swayY) * math.clamp(safeDt * 12, 0, 1)
 
-	-- Rhythmic figure-8 walk bob
-	local targetBob = if isGrounded and horizSpeed > 1.2 then math.clamp(horizSpeed / 22, 0, 1.2) * (1 - adsAlpha * 0.75) else 0
+	local targetBob = if isGrounded and not isSliding and horizSpeed > 1.2 then math.clamp(horizSpeed / 22, 0, 1.2) * (1 - adsAlpha * 0.75) else 0
 	bobAmount += (targetBob - bobAmount) * math.clamp(safeDt * 10, 0, 1)
 	if bobAmount > 0.01 then
 		bobPhase += safeDt * math.clamp(horizSpeed * 0.45, 7, 15)
@@ -375,7 +431,6 @@ function ViewmodelController.Update(
 	local bobX = math.cos(bobPhase) * 0.045 * bobAmount
 	local bobY = math.abs(math.sin(bobPhase)) * 0.048 * bobAmount
 
-	-- Subtle reload/cycle tilt & moving mechanical parts
 	reloadTilt = math.max(0, reloadTilt - safeDt * 2.4)
 	boltKick = math.max(0, boltKick - safeDt * 11)
 	if pumpPhase > 0 then
@@ -387,11 +442,12 @@ function ViewmodelController.Update(
 
 	local equipDrop = (1 - equipEase) * -0.55
 	local equipPitch = (1 - equipEase) * -0.45
-	local tiltRoll = math.sin(reloadTilt * math.pi) * 0.24
+	local tiltRoll = math.sin(reloadTilt * math.pi) * 0.24 - slideAlpha * math.rad(18) * (1 - adsAlpha * 0.65)
+	local slideDrop = -0.12 * slideAlpha * (1 - adsAlpha * 0.7)
 
 	local animCF = CFrame.new(
 		swayX + bobX,
-		swayY - bobY + landDip + equipDrop,
+		swayY - bobY + landDip + equipDrop + slideDrop,
 		recoilZ
 	) * CFrame.Angles(
 		recoilPitch + equipPitch + swayY * 0.9,
@@ -402,15 +458,16 @@ function ViewmodelController.Update(
 	local finalRootCF = cam.CFrame * baseOffset * animCF
 	vmRoot.CFrame = finalRootCF
 
-	-- Update all viewmodel subparts cleanly (zero weld lag!)
+	local pumpStroke = math.sin(pumpPhase * math.pi) * 0.42
 	for _, child in ipairs(vmModel:GetChildren()) do
 		if child:IsA("BasePart") and child ~= vmRoot then
 			local rel = child:GetAttribute("RelCF") :: CFrame?
 			if rel then
 				if child == pumpPart and pumpBaseOffset then
-					-- Smooth back-and-forth shotgun pump stroke
-					local stroke = math.sin(pumpPhase * math.pi) * 0.42
-					child.CFrame = finalRootCF * pumpBaseOffset * CFrame.new(0, 0, stroke)
+					child.CFrame = finalRootCF * pumpBaseOffset * CFrame.new(0, 0, pumpStroke)
+				elseif child == leftArmPart and leftArmBaseOffset and pumpPart then
+					-- Left R6 arm pumps cleanly together with the shotgun forend!
+					child.CFrame = finalRootCF * leftArmBaseOffset * CFrame.new(0, 0, pumpStroke * 0.85)
 				elseif child == boltPart and boltBaseOffset then
 					child.CFrame = finalRootCF * boltBaseOffset * CFrame.new(0, 0, boltKick * 0.22)
 				else

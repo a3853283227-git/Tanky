@@ -3,9 +3,19 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.016"
+ChangelogConfig.CurrentVersion = "v0.017"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.017",
+		date = "22-12-2026",
+		notes = {
+			"First-person viewmodel now uses your real Roblox R6 arms with your own Shirt and skin color.",
+			"Switched bullet tracers to lightweight Beams fired directly from your client barrel for zero desync.",
+			"Removed the tank hitbox from Character Mode and switched to a smooth spherical ramp collider so walking up wedges feels effortless.",
+			"Added a fast ground Slide (C / LeftCtrl / LeftShift) with crouch dip, downhill boost, and slide-jump cancel.",
+		},
+	},
 	{
 		version = "v0.016",
 		date = "22-12-2026",

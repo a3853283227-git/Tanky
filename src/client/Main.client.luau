@@ -1,7 +1,8 @@
 --!strict
--- Main.client.luau: Boots client camera, controller, tactical HUD, grounded ballistic tracers, Giga Sniper shockwave, and concrete debris FX.
+-- Main.client.luau: Boots client camera, controller, HUD, Beam-based tracers (zero Part bullets), Giga Sniper Beam, and concrete debris FX.
 
 local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -13,6 +14,8 @@ local TankCamera = require(script.Parent.TankCamera)
 local TankController = require(script.Parent.TankController)
 local LoadoutUI = require(script.Parent.LoadoutUI)
 
+local localPlayer = Players.LocalPlayer
+
 local function spawnDustPuff(pos: Vector3, startSize: number, endSize: number, color: Color3, duration: number, startTrans: number?)
 	local p = Instance.new("Part")
 	p.Shape = Enum.PartType.Ball
@@ -23,6 +26,7 @@ local function spawnDustPuff(pos: Vector3, startSize: number, endSize: number, c
 	p.Transparency = startTrans or 0.35
 	p.Anchored = true
 	p.CanCollide = false
+	p.CanQuery = false
 	p.CastShadow = false
 	p.Parent = workspace
 
@@ -43,6 +47,7 @@ local function spawnSparkFlash(pos: Vector3, startSize: number, endSize: number,
 	p.Transparency = 0.15
 	p.Anchored = true
 	p.CanCollide = false
+	p.CanQuery = false
 	p.CastShadow = false
 	p.Parent = workspace
 
@@ -53,74 +58,54 @@ local function spawnSparkFlash(pos: Vector3, startSize: number, endSize: number,
 	Debris:AddItem(p, duration + 0.05)
 end
 
-local function spawnTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thickness: number)
-	local diff = toPos - fromPos
-	local len = diff.Magnitude
-	if len < 0.5 then
+-- Beam-based bullet tracer (NOT a Part — lightweight, smooth tapering glow, zero collision/raycast interference)
+local function spawnTracerBeam(fromPos: Vector3, toPos: Vector3, color: Color3, width: number, duration: number?)
+	if (toPos - fromPos).Magnitude < 0.5 then
 		return
 	end
-	local beam = Instance.new("Part")
-	beam.Name = "BulletStreak"
-	beam.Size = Vector3.new(thickness, thickness, len)
-	beam.CFrame = CFrame.lookAt(fromPos + diff * 0.5, toPos)
-	beam.Color = color
-	beam.Material = Enum.Material.Neon
-	beam.Transparency = 0.35
-	beam.Anchored = true
-	beam.CanCollide = false
-	beam.CastShadow = false
-	beam.Parent = workspace
+	local life = duration or 0.085
+	local terrain = workspace.Terrain
 
-	TweenService:Create(beam, TweenInfo.new(0.075, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(thickness * 0.12, thickness * 0.12, len),
-		Transparency = 1,
-	}):Play()
-	Debris:AddItem(beam, 0.1)
+	local a0 = Instance.new("Attachment")
+	a0.WorldPosition = fromPos
+	a0.Parent = terrain
+
+	local a1 = Instance.new("Attachment")
+	a1.WorldPosition = toPos
+	a1.Parent = terrain
+
+	local beam = Instance.new("Beam")
+	beam.Attachment0 = a0
+	beam.Attachment1 = a1
+	beam.FaceCamera = true
+	beam.Color = ColorSequence.new(color)
+	beam.Width0 = width * 0.45
+	beam.Width1 = width
+	beam.LightEmission = 0.75
+	beam.LightInfluence = 0.2
+	beam.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.75),
+		NumberSequenceKeypoint.new(0.25, 0.15),
+		NumberSequenceKeypoint.new(1, 0.05),
+	})
+	beam.Parent = a0
+
+	task.delay(life * 0.5, function()
+		if beam.Parent then
+			beam.Transparency = NumberSequence.new(0.65)
+		end
+	end)
+
+	Debris:AddItem(a0, life)
+	Debris:AddItem(a1, life)
 end
 
 local function spawnGigaBeam(fromPos: Vector3, toPos: Vector3)
-	local diff = toPos - fromPos
-	local len = diff.Magnitude
-	if len < 1 then
+	if (toPos - fromPos).Magnitude < 1 then
 		return
 	end
-	local midCF = CFrame.lookAt(fromPos + diff * 0.5, toPos)
-
-	-- High-energy bright core
-	local core = Instance.new("Part")
-	core.Name = "GigaCore"
-	core.Size = Vector3.new(0.95, 0.95, len)
-	core.CFrame = midCF
-	core.Color = Color3.fromRGB(255, 238, 198)
-	core.Material = Enum.Material.Neon
-	core.Transparency = 0.05
-	core.Anchored = true
-	core.CanCollide = false
-	core.CastShadow = false
-	core.Parent = workspace
-	TweenService:Create(core, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(0.1, 0.1, len),
-		Transparency = 1,
-	}):Play()
-	Debris:AddItem(core, 0.36)
-
-	-- Lingering smoke vapor trail
-	local vapor = Instance.new("Part")
-	vapor.Name = "GigaVapor"
-	vapor.Size = Vector3.new(1.8, 1.8, len)
-	vapor.CFrame = midCF
-	vapor.Color = Color3.fromRGB(190, 186, 178)
-	vapor.Material = Enum.Material.SmoothPlastic
-	vapor.Transparency = 0.45
-	vapor.Anchored = true
-	vapor.CanCollide = false
-	vapor.CastShadow = false
-	vapor.Parent = workspace
-	TweenService:Create(vapor, TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(3.6, 3.6, len),
-		Transparency = 1,
-	}):Play()
-	Debris:AddItem(vapor, 0.8)
+	spawnTracerBeam(fromPos, toPos, Color3.fromRGB(255, 240, 200), 1.05, 0.35)
+	spawnTracerBeam(fromPos, toPos, Color3.fromRGB(185, 180, 172), 2.4, 0.72)
 end
 
 local function spawnDebrisBurst(pos: Vector3, color: Color3, count: number, speed: number)
@@ -132,6 +117,7 @@ local function spawnDebrisBurst(pos: Vector3, color: Color3, count: number, spee
 		chunk.Color = color
 		chunk.Material = Enum.Material.Concrete
 		chunk.CanCollide = false
+		chunk.CanQuery = false
 		chunk.Parent = workspace
 
 		chunk.AssemblyLinearVelocity = Vector3.new(
@@ -154,6 +140,7 @@ local function spawnCarvedChunks(chunks: { Vector3 }, color: Color3, impactDir: 
 		chunk.Color = color
 		chunk.Material = Enum.Material.Concrete
 		chunk.CanCollide = false
+		chunk.CanQuery = false
 		chunk.Parent = workspace
 
 		local jitter = Vector3.new((math.random() - 0.5) * 22, 10 + math.random() * 14, (math.random() - 0.5) * 22)
@@ -164,6 +151,7 @@ local function spawnCarvedChunks(chunks: { Vector3 }, color: Color3, impactDir: 
 end
 
 TankCamera.Init()
+TankController.SetLocalBeamSpawner(spawnTracerBeam, spawnGigaBeam, spawnSparkFlash)
 TankController.Init()
 LoadoutUI.Init()
 
@@ -176,12 +164,21 @@ Remotes.Get("EffectFX").OnClientEvent:Connect(function(fx)
 		return
 	end
 	local kind = fx.kind
+	local isOwnShot = (fx.shooterUserId ~= nil and fx.shooterUserId == localPlayer.UserId)
+
 	if kind == "MuzzleFlash" then
-		spawnSparkFlash(fx.position, 0.5, 1.65, fx.color or Color3.fromRGB(255, 206, 128), 0.065)
+		if not isOwnShot then
+			spawnSparkFlash(fx.position, 0.5, 1.5, fx.color or Color3.fromRGB(255, 206, 128), 0.06)
+		end
 	elseif kind == "Tracer" then
-		spawnTracer(fx.fromPos, fx.toPos, fx.color or Color3.fromRGB(255, 232, 185), fx.thickness or 0.22)
+		-- Own shots spawn instant zero-desync Beams locally from the client barrel
+		if not isOwnShot then
+			spawnTracerBeam(fx.fromPos, fx.toPos, fx.color or Color3.fromRGB(255, 232, 185), fx.thickness or 0.22, 0.085)
+		end
 	elseif kind == "GigaBeam" then
-		spawnGigaBeam(fx.fromPos, fx.toPos)
+		if not isOwnShot then
+			spawnGigaBeam(fx.fromPos, fx.toPos)
+		end
 		TankCamera.AddShake(0.45)
 	elseif kind == "GigaLaunch" then
 		if typeof(fx.velocity) == "Vector3" then

@@ -1,6 +1,7 @@
 --!strict
 -- CombatManager.luau: Hitscan rifles, multi-pellet shotgun, piercing DMR, grenade launcher, and all-piercing one-shot Giga Sniper.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -33,7 +34,7 @@ local activeProjectiles: { ActiveProjectile } = {}
 
 local MAX_HITSCAN_RANGE = 540
 
-local function fireTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thickness: number)
+local function fireTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thickness: number, shooterUserId: number?)
 	if (toPos - fromPos).Magnitude < 0.8 then
 		return
 	end
@@ -43,6 +44,7 @@ local function fireTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thick
 		toPos = toPos,
 		color = color,
 		thickness = thickness,
+		shooterUserId = shooterUserId,
 	})
 end
 
@@ -194,6 +196,7 @@ local function fireGigaSniper(rec: TankManager.PlayerRecord, rayOrigin: Vector3,
 		kind = "GigaBeam",
 		fromPos = visualOrigin,
 		toPos = endPos,
+		shooterUserId = rec.player and rec.player.UserId or nil,
 	})
 
 	-- 4. Launch shooter sky-high backwards right off the map to guaranteed death
@@ -213,6 +216,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 	local tracerStart = visualOrigin
 	local dir = direction.Unit
 	local pierceLeft = tDef.pierceWalls
+	local shooterUid = rec.player and rec.player.UserId or nil
 	local worldParams = makeExcludeParams(rec)
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 
@@ -224,6 +228,13 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 		for _, m in ipairs(tanksFolder:GetChildren()) do
 			if m:IsA("Model") and m ~= (rec.tank and rec.tank.model) and m:GetAttribute("Team") ~= rec.team then
 				table.insert(enemies, m)
+				local ownerUid = m:GetAttribute("OwnerUserId")
+				if typeof(ownerUid) == "number" then
+					local otherPlr = Players:GetPlayerByUserId(ownerUid)
+					if otherPlr and otherPlr.Character then
+						table.insert(enemies, otherPlr.Character)
+					end
+				end
 			end
 		end
 		if #enemies == 0 then
@@ -250,7 +261,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 		if enemyHit and enemyRec then
 			local hitPos = enemyHit.Position
 			local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
-			fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
+			fireTracer(visualFrom, hitPos, palette.shot, tracerThickness, shooterUid)
 
 			local kbDir = (dir + Vector3.new(0, 0.2, 0)).Unit
 			TankManager.DamageTank(enemyRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
@@ -263,7 +274,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 		end
 
 		if not worldHit then
-			fireTracer(tracerStart, segStart + dir * 240, palette.shot, tracerThickness)
+			fireTracer(tracerStart, segStart + dir * 240, palette.shot, tracerThickness, shooterUid)
 			break
 		end
 
@@ -278,7 +289,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 				continue
 			else
 				local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
-				fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
+				fireTracer(visualFrom, hitPos, palette.shot, tracerThickness, shooterUid)
 				local kbDir = (dir + Vector3.new(0, 0.2, 0)).Unit
 				TankManager.DamageTank(hitRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
 				Remotes.Get("EffectFX"):FireAllClients({
@@ -291,7 +302,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 		end
 
 		local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
-		fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
+		fireTracer(visualFrom, hitPos, palette.shot, tracerThickness, shooterUid)
 
 		local isDestructible = hitPart:GetAttribute("Destructible") == true
 
@@ -400,6 +411,7 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 			kind = "MuzzleFlash",
 			position = muzzlePos,
 			color = Color3.fromRGB(255, 206, 128),
+			shooterUserId = rec.player and rec.player.UserId or nil,
 		})
 
 		if tDef.pierceAll then

@@ -23,6 +23,8 @@ local lastFadedTank: Model? = nil
 local frameDeltaX = 0
 local frameDeltaY = 0
 local targetFov = 70
+local slideDipOffset = 0
+local targetSlideDip = 0
 
 -- Matches Roblox's native CameraInput mouse scale (input.Delta is already scaled by UserGameSettings.MouseSensitivity)
 local YAW_SENSITIVITY = math.rad(0.5)
@@ -166,6 +168,10 @@ function TankCamera.SetTargetFOV(fov: number)
 	targetFov = fov
 end
 
+function TankCamera.SetSliding(sliding: boolean)
+	targetSlideDip = if sliding then -1.9 else 0
+end
+
 function TankCamera.ConsumeMouseDelta(): (number, number)
 	local dx, dy = frameDeltaX, frameDeltaY
 	frameDeltaX = 0
@@ -199,8 +205,9 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 		return
 	end
 
-	-- Smooth FOV zoom for first-person ADS
+	-- Smooth FOV zoom for first-person ADS + camera crouch dip when sliding
 	cam.FieldOfView += (targetFov - cam.FieldOfView) * math.clamp(dt * 14, 0, 1)
+	slideDipOffset += (targetSlideDip - slideDipOffset) * math.clamp(dt * 14, 0, 1)
 
 	if not tankModel or not tankModel.PrimaryPart then
 		setOwnVisibility(nil, 0)
@@ -213,10 +220,10 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	local chassis = tankModel.PrimaryPart
 
 	local head = localPlayer.Character and localPlayer.Character:FindFirstChild("Head")
-	local eyePos = if head and head:IsA("BasePart")
+	local eyePos = (if head and head:IsA("BasePart")
 		then head.Position + Vector3.new(0, 0.35, 0)
-		else chassis.Position + Vector3.new(0, 4.6, 0)
-	local thirdPersonFocus = chassis.Position + Vector3.new(0, 7.2, 0)
+		else chassis.Position + Vector3.new(0, 4.6, 0)) + Vector3.new(0, slideDipOffset, 0)
+	local thirdPersonFocus = chassis.Position + Vector3.new(0, 7.2 + slideDipOffset * 0.85, 0)
 
 	local rawT = math.clamp(distance / 8, 0, 1)
 	local blendT = rawT * rawT * (3 - 2 * rawT)
@@ -287,7 +294,7 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	local aimHit = workspace:Raycast(aimOrigin, aimDir * 540, camParams)
 	local worldDist = if aimHit and aimHit.Distance >= 2.0 then aimHit.Distance else 480
 
-	-- Check enemy tank hitboxes with a generous spherecast before falling back to ground behind them
+	-- Check enemy characters & tanks with a generous spherecast before falling back to ground behind them
 	local enemyAimPos: Vector3? = nil
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 	if tanksFolder then
@@ -296,6 +303,13 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 		for _, m in ipairs(tanksFolder:GetChildren()) do
 			if m:IsA("Model") and m ~= tankModel and m:GetAttribute("Team") ~= myTeam then
 				table.insert(enemyModels, m)
+				local ownerUid = m:GetAttribute("OwnerUserId")
+				if typeof(ownerUid) == "number" then
+					local otherPlr = Players:GetPlayerByUserId(ownerUid)
+					if otherPlr and otherPlr.Character then
+						table.insert(enemyModels, otherPlr.Character)
+					end
+				end
 			end
 		end
 		if #enemyModels > 0 then

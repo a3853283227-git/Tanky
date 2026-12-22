@@ -30,6 +30,16 @@ local lastBounceTime = 0
 local externalImpulse = Vector3.zero
 local gigaLaunched = false
 
+-- Ground slide state (C / LeftControl / LeftShift)
+local slideTimeLeft = 0
+local slideCooldownEnd = 0
+local slideDir = Vector3.new(0, 0, -1)
+
+-- Client-side zero-desync Beam tracer callbacks injected from Main.client.luau
+local localBeamFn: ((Vector3, Vector3, Color3, number, number?) -> ())? = nil
+local localGigaBeamFn: ((Vector3, Vector3) -> ())? = nil
+local localFlashFn: ((Vector3, number, number, Color3, number) -> ())? = nil
+
 -- Standard Roblox R15 animation tracks loaded from the character's built-in Animate script (zero asset uploads)
 local animBoundChar: Model? = nil
 local animTracks: {
@@ -235,6 +245,16 @@ local function renderRemoteTanks(dt: number, myTank: Model?)
 	end
 end
 
+function TankController.SetLocalBeamSpawner(
+	beamFn: (Vector3, Vector3, Color3, number, number?) -> (),
+	gigaFn: (Vector3, Vector3) -> (),
+	flashFn: (Vector3, number, number, Color3, number) -> ()
+)
+	localBeamFn = beamFn
+	localGigaBeamFn = gigaFn
+	localFlashFn = flashFn
+end
+
 function TankController.SetLoadout(loadout: TankConfig.Loadout)
 	currentLoadout = loadout
 end
@@ -316,6 +336,11 @@ local function tryJump(isPressEvent: boolean)
 		local jumpVel = if derived.hull.jumpPower > 0 then 68 else 54
 
 		if groundHit then
+			-- Slide-jump cancel: carry forward slide momentum into the jump!
+			if slideTimeLeft > 0 then
+				externalImpulse += slideDir * 14
+				slideTimeLeft = 0
+			end
 			lastJumpTime = now
 			airJumpsLeft = if derived.hull.jumpPower > 0 then 1 else 0
 			chassis.AssemblyLinearVelocity = Vector3.new(
@@ -357,6 +382,50 @@ local function tryJump(isPressEvent: boolean)
 	end
 end
 
+local function tryStartSlide()
+	if gigaLaunched or not activeTank or not activeTank.PrimaryPart then
+		return
+	end
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	local now = os.clock()
+	if slideTimeLeft > 0 or now < slideCooldownEnd then
+		return
+	end
+
+	local chassis = activeTank.PrimaryPart
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = { activeTank }
+	if localPlayer.Character then
+		table.insert(ignore, localPlayer.Character)
+	end
+	if workspace.CurrentCamera then
+		table.insert(ignore, workspace.CurrentCamera)
+	end
+	params.FilterDescendantsInstances = ignore
+
+	local groundHit = workspace:Raycast(chassis.Position, Vector3.new(0, -3.2, 0), params)
+	if not groundHit then
+		return
+	end
+
+	-- Slide in current WASD direction (or forward along camera if standing still)
+	local moveFwd = (if UserInputService:IsKeyDown(Enum.KeyCode.W) then 1 else 0) - (if UserInputService:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
+	local moveRight = (if UserInputService:IsKeyDown(Enum.KeyCode.D) then 1 else 0) - (if UserInputService:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
+	local camCF = CFrame.Angles(0, TankCamera.GetYaw(), 0)
+	local wish = camCF.LookVector * moveFwd + camCF.RightVector * moveRight
+	if wish.Magnitude > 0.05 then
+		slideDir = Vector3.new(wish.X, 0, wish.Z).Unit
+	else
+		slideDir = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z).Unit
+	end
+
+	slideTimeLeft = 0.62
+	slideCooldownEnd = now + 0.92
+end
+
 function TankController.Init()
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
@@ -366,6 +435,8 @@ function TankController.Init()
 			isFiring = true
 		elseif input.KeyCode == Enum.KeyCode.Space then
 			tryJump(true)
+		elseif input.KeyCode == Enum.KeyCode.C or input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.LeftShift then
+			tryStartSlide()
 		end
 	end)
 
@@ -382,6 +453,7 @@ function TankController.Step(dt: number)
 		activeTank = tank
 		isOnWall = false
 		gigaLaunched = false
+		slideTimeLeft = 0
 		surfaceNormal = Vector3.new(0, 1, 0)
 		externalImpulse = Vector3.zero
 		if tank then
@@ -393,6 +465,15 @@ function TankController.Step(dt: number)
 
 	renderRemoteTanks(dt, activeTank)
 
+	local isSliding = slideTimeLeft > 0
+	if isSliding then
+		slideTimeLeft = math.max(0, slideTimeLeft - dt)
+		if slideTimeLeft <= 0 then
+			isSliding = false
+		end
+	end
+
+	TankCamera.SetSliding(isSliding)
 	local isADS = TankCamera.IsAimingDownSights() and activeTank ~= nil and activeTank:GetAttribute("EntityMode") == "Character" and not gigaLaunched
 	TankCamera.SetTargetFOV(ViewmodelController.GetTargetADSFov(currentLoadout.turret, isADS))
 	TankCamera.Update(dt, activeTank)
@@ -400,12 +481,12 @@ function TankController.Step(dt: number)
 	local mdx, mdy = TankCamera.ConsumeMouseDelta()
 
 	if not activeTank or not activeTank.PrimaryPart then
-		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, true, 0, false)
+		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, true, 0, false, false)
 		return
 	end
 
 	if gigaLaunched or activeTank:GetAttribute("GigaLaunched") == true then
-		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, false, 0, false)
+		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, false, 0, false, false)
 		return
 	end
 
@@ -518,7 +599,15 @@ function TankController.Step(dt: number)
 	local wishVec = planeFwd * moveFwd + planeRight * moveRight
 	local desiredVel = Vector3.zero
 
-	if wishVec.Magnitude > 0.01 then
+	if isSliding then
+		-- Fast ground slide: bursts forward at 1.85x speed (up to 2.15x downhill on ramps!) with smooth taper
+		local slideSlopeDir = safeUnit(projectOnPlane(slideDir, surfaceNormal), slideDir)
+		local downhillBonus = if slideSlopeDir.Y < -0.05 then 1.2 else 1.0
+		local progress = math.clamp(slideTimeLeft / 0.62, 0, 1)
+		local slideMult = (1.15 + 0.72 * progress) * downhillBonus
+		desiredVel = slideSlopeDir * (effectiveSpeed * slideMult)
+		hullForward = rotateTowardOnPlane(hullForward, slideSlopeDir, surfaceNormal, 18 * dt)
+	elseif wishVec.Magnitude > 0.01 then
 		local wishDir = wishVec.Unit
 		desiredVel = wishDir * effectiveSpeed
 
@@ -606,7 +695,7 @@ function TankController.Step(dt: number)
 	-- Update first-person R6-arm gun viewmodel (only visible in First-Person Character Mode)
 	local showVM = isCharacterMode and TankCamera.IsFirstPerson() and not gigaLaunched
 	local myTeam = (activeTank:GetAttribute("Team") :: string?) or "Blue"
-	ViewmodelController.Update(dt, showVM, currentLoadout.turret, myTeam, mdx, mdy, horizSpeed, isGrounded or isOnWall, curVel.Y, isADS)
+	ViewmodelController.Update(dt, showVM, currentLoadout.turret, myTeam, mdx, mdy, horizSpeed, isGrounded or isOnWall, curVel.Y, isADS, isSliding)
 
 	-- 3. 100% CLIENT-RENDERED AIM TOWARD 3D CROSSHAIR
 	if turretMotor then
@@ -634,6 +723,40 @@ function TankController.Step(dt: number)
 
 			if showVM then
 				ViewmodelController.NotifyFire(currentLoadout.turret)
+			end
+
+			-- Spawn instant zero-desync client Beam directly from the client barrel tip!
+			local visualMuzzlePos: Vector3? = if showVM then ViewmodelController.GetMuzzleWorldPosition() else nil
+			if not visualMuzzlePos then
+				local worldMuzzle = activeTank:FindFirstChild("Muzzle", true)
+				if worldMuzzle and worldMuzzle:IsA("Attachment") then
+					visualMuzzlePos = worldMuzzle.WorldPosition
+				end
+			end
+			if visualMuzzlePos then
+				if localFlashFn then
+					localFlashFn(visualMuzzlePos, 0.35, 1.15, Color3.fromRGB(255, 212, 138), 0.055)
+				end
+				local tDef = derived.turret
+				if tDef.pierceAll and localGigaBeamFn then
+					localGigaBeamFn(visualMuzzlePos, aimOrigin + aimDir * 540)
+				elseif tDef.isHitscan and localBeamFn then
+					local palette = TankConfig.TEAM_COLORS[myTeam] or TankConfig.TEAM_COLORS.Blue
+					local width = math.clamp(derived.bulletRadius * 0.24, 0.14, 0.34)
+					local pellets = tDef.pellets or 1
+					local spreadDeg = tDef.spreadDeg or 0
+					for _ = 1, pellets do
+						local endPt = aimPos
+						if spreadDeg > 0.1 then
+							local dist = math.max(12, (aimPos - visualMuzzlePos).Magnitude)
+							local rad = math.rad(spreadDeg)
+							local baseCF = CFrame.lookAt(Vector3.zero, aimDir)
+							local sprDir = (baseCF * CFrame.Angles((math.random() - 0.5) * 2 * rad, (math.random() - 0.5) * 2 * rad, 0)).LookVector
+							endPt = aimOrigin + sprDir * dist
+						end
+						localBeamFn(visualMuzzlePos, endPt, palette.shot, width, 0.085)
+					end
+				end
 			end
 
 			if derived.turret.selfLaunchOffMap then

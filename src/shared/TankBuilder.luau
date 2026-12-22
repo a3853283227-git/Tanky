@@ -183,34 +183,52 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	chassis.CustomPhysicalProperties = PhysicalProperties.new(1.6, 0.35, 0.05, 1, 1)
 	model.PrimaryPart = chassis
 
-	local collider = makePart({
-		name = "CollisionCylinder",
-		size = Vector3.new(chassisHeight, collisionDiameter, collisionDiameter),
-		cframe = rootCF * CFrame.Angles(0, 0, math.rad(90)),
-		color = palette.secondary,
-		shape = Enum.PartType.Cylinder,
-		canCollide = true,
-		massless = true,
-		transparency = 1,
-		parent = model,
-	})
-	collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.05, 1, 1)
-	weld(chassis, collider)
+	if mode == "Character" then
+		-- Smooth spherical floor collider for Character Mode: glides effortlessly up every wedge/ramp with zero edge snag, and NO tank hitbox!
+		local collider = makePart({
+			name = "CollisionCylinder",
+			size = Vector3.new(2.2, 2.2, 2.2),
+			cframe = rootCF,
+			color = palette.secondary,
+			shape = Enum.PartType.Ball,
+			canCollide = true,
+			massless = true,
+			transparency = 1,
+			parent = model,
+		})
+		collider.CanQuery = false
+		collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.05, 0.0, 1, 1)
+		weld(chassis, collider)
+	else
+		local collider = makePart({
+			name = "CollisionCylinder",
+			size = Vector3.new(chassisHeight, collisionDiameter, collisionDiameter),
+			cframe = rootCF * CFrame.Angles(0, 0, math.rad(90)),
+			color = palette.secondary,
+			shape = Enum.PartType.Cylinder,
+			canCollide = true,
+			massless = true,
+			transparency = 1,
+			parent = model,
+		})
+		collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.05, 1, 1)
+		weld(chassis, collider)
 
-	local hitboxHeight = if mode == "Character" then 5.8 else 5.2
-	local hitboxDiameter = if mode == "Character" then (4.4 * armorScale) else (7.0 * armorScale)
-	local hitbox = makePart({
-		name = "TankHitbox",
-		size = Vector3.new(hitboxHeight, hitboxDiameter, hitboxDiameter),
-		cframe = rootCF * CFrame.new(0, (hitboxHeight - chassisHeight) * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90)),
-		color = palette.primary,
-		shape = Enum.PartType.Cylinder,
-		canCollide = false,
-		massless = true,
-		transparency = 1,
-		parent = model,
-	})
-	weld(chassis, hitbox)
+		local hitboxHeight = 5.2
+		local hitboxDiameter = 7.0 * armorScale
+		local hitbox = makePart({
+			name = "TankHitbox",
+			size = Vector3.new(hitboxHeight, hitboxDiameter, hitboxDiameter),
+			cframe = rootCF * CFrame.new(0, (hitboxHeight - chassisHeight) * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			color = palette.primary,
+			shape = Enum.PartType.Cylinder,
+			canCollide = false,
+			massless = true,
+			transparency = 1,
+			parent = model,
+		})
+		weld(chassis, hitbox)
+	end
 
 	local rootAtt = Instance.new("Attachment")
 	rootAtt.Name = "RootAttachment"
