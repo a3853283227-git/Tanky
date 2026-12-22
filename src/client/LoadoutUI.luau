@@ -619,14 +619,14 @@ function LoadoutUI.Init()
 		setDrawerOpen(false)
 	end)
 
-	-- 7. CREATOR / STUDIO ADMIN PANEL ([F4])
+	-- 7. CREATOR / STUDIO ADMIN PANEL ([J])
 	if isLocalAdmin() then
 		local adminToggle = Instance.new("TextButton")
 		adminToggle.Name = "AdminToggle"
 		adminToggle.Size = UDim2.fromOffset(118, 34)
 		adminToggle.Position = UDim2.new(1, -134, 0, 68)
 		adminToggle.BackgroundColor3 = Color3.fromRGB(224, 146, 44)
-		adminToggle.Text = "[F4] Admin"
+		adminToggle.Text = "[J] Admin"
 		adminToggle.TextColor3 = Color3.new(1, 1, 1)
 		adminToggle.Font = Enum.Font.GothamBold
 		adminToggle.TextSize = 13
@@ -698,14 +698,14 @@ function LoadoutUI.Init()
 		addAdminBtn("Reset Arena Walls", 232, Color3.fromRGB(48, 178, 124), "ResetWalls")
 	end
 
-	-- Keybinds: B = Loadout drawer, F4 = Admin panel, Alt = unlock/lock mouse
+	-- Keybinds: B = Loadout drawer, J = Admin panel, Alt = unlock/lock mouse
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
 		end
 		if input.KeyCode == Enum.KeyCode.B then
 			setDrawerOpen(not drawerOpen)
-		elseif input.KeyCode == Enum.KeyCode.F4 and adminFrame then
+		elseif input.KeyCode == Enum.KeyCode.J and adminFrame then
 			setAdminOpen(not adminOpen)
 		elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
 			if not drawerOpen and not adminOpen then

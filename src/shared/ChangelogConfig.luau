@@ -3,9 +3,17 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.003"
+ChangelogConfig.CurrentVersion = "v0.004"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.004",
+		date = "22-12-2026",
+		notes = {
+			"Fixed camera mouse sensitivity to match native Roblox settings 1:1.",
+			"Moved the Admin panel shortcut to the J key.",
+		},
+	},
 	{
 		version = "v0.003",
 		date = "22-12-2026",

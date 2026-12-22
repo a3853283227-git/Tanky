@@ -15,26 +15,19 @@ local mouseLocked = true
 local shakeMag = 0
 local lastAimPos = Vector3.new(0, 4, -50)
 
-local BASE_SENSITIVITY = 0.0075
+-- Matches Roblox's native CameraInput mouse scale (input.Delta is already scaled by UserGameSettings.MouseSensitivity)
+local YAW_SENSITIVITY = math.rad(0.5)
+local PITCH_SENSITIVITY = math.rad(0.5) * 0.77
 local MIN_PITCH = math.rad(-58)
 local MAX_PITCH = math.rad(35)
 local MIN_DIST = 11
 local MAX_DIST = 28
 
-local function getEffectiveSensitivity(): number
-	local ok, mult = pcall(function()
-		return UserSettings():GetService("UserGameSettings").MouseSensitivity
-	end)
-	local scale = if ok and typeof(mult) == "number" then math.clamp(mult, 0.1, 5) else 1
-	return BASE_SENSITIVITY * scale
-end
-
 function TankCamera.Init()
 	UserInputService.InputChanged:Connect(function(input, processed)
 		if input.UserInputType == Enum.UserInputType.MouseMovement and mouseLocked then
-			local sens = getEffectiveSensitivity()
-			yaw -= input.Delta.X * sens
-			pitch = math.clamp(pitch - input.Delta.Y * sens, MIN_PITCH, MAX_PITCH)
+			yaw -= input.Delta.X * YAW_SENSITIVITY
+			pitch = math.clamp(pitch - input.Delta.Y * PITCH_SENSITIVITY, MIN_PITCH, MAX_PITCH)
 		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 			distance = math.clamp(distance - input.Position.Z * 1.8, MIN_DIST, MAX_DIST)
 		end
