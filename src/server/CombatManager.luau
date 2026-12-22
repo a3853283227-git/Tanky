@@ -1,0 +1,310 @@
+--!strict
+-- CombatManager.luau: Server-authoritative arcade projectielen, muursloop, stuiteren, boren, mortier-AoE, blok-schieter en kogel-vs-kogel botsingen.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local TankConfig = require(Shared.TankConfig)
+local Remotes = require(Shared.Remotes)
+
+local ArenaManager = require(script.Parent.ArenaManager)
+local TankManager = require(script.Parent.TankManager)
+
+type ActiveProjectile = {
+	part: Part,
+	owner: TankManager.PlayerRecord,
+	position: Vector3,
+	velocity: Vector3,
+	radius: number,
+	damage: number,
+	wallDamage: number,
+	knockback: number,
+	gravity: number,
+	bouncesLeft: number,
+	pierceLeft: number,
+	splashRadius: number,
+	buildsCover: boolean,
+	life: number,
+}
+
+local CombatManager = {}
+
+local projectilesFolder: Folder
+local activeProjectiles: { ActiveProjectile } = {}
+
+local function explodeSplash(proj: ActiveProjectile, center: Vector3)
+	local r = proj.splashRadius
+	if r <= 0 then
+		return
+	end
+
+	Remotes.Get("EffectFX"):FireAllClients({
+		kind = "Explosion",
+		position = center,
+		radius = r,
+		color = proj.part.Color,
+	})
+
+	-- Sloop nabije muren
+	local arena = workspace:FindFirstChild("TankyArena")
+	if arena then
+		for _, folderName in ipairs({ "DestructibleWalls", "TempWalls" }) do
+			local f = arena:FindFirstChild(folderName)
+			if f then
+				for _, child in ipairs(f:GetChildren()) do
+					if child:IsA("BasePart") then
+						local dist = (child.Position - center).Magnitude
+						if dist <= r then
+							local falloff = 1 - (dist / r) * 0.55
+							ArenaManager.DamageBlock(child, proj.wallDamage * falloff, child.Position)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- Schade aan vijandelijke tanks in de straal
+	local tanksFolder = workspace:FindFirstChild("TankyTanks")
+	if tanksFolder then
+		for _, model in ipairs(tanksFolder:GetChildren()) do
+			if model:IsA("Model") and model.PrimaryPart then
+				local targetRec = TankManager.GetRecordFromPart(model.PrimaryPart)
+				if targetRec and targetRec.alive and targetRec.team ~= proj.owner.team then
+					local diff = model.PrimaryPart.Position - center
+					local dist = diff.Magnitude
+					if dist <= r + 3 then
+						local falloff = math.clamp(1 - (dist / (r + 3)) * 0.5, 0.35, 1)
+						local dir = if dist > 0.01 then diff.Unit else Vector3.new(0, 1, 0)
+						TankManager.DamageTank(
+							targetRec,
+							proj.damage * falloff,
+							proj.owner,
+							model.PrimaryPart.Position,
+							(dir + Vector3.new(0, 0.45, 0)).Unit * proj.knockback * falloff
+						)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, direction: Vector3, derived: any)
+	local palette = TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue
+	local tDef = derived.turret
+	local rad = derived.bulletRadius
+
+	local p = Instance.new("Part")
+	p.Name = "ArcadeShot"
+	p.Shape = if tDef.buildsCover then Enum.PartType.Block else Enum.PartType.Ball
+	p.Size = Vector3.new(rad * 2, rad * 2, rad * 2)
+	p.CFrame = CFrame.new(origin)
+	p.Color = palette.shot
+	p.Material = Enum.Material.Neon
+	p.Anchored = true
+	p.CanCollide = false
+	p.CastShadow = false
+	p.Parent = projectilesFolder
+
+	local vel = direction.Unit * tDef.speed
+	if tDef.id == "Mortar" then
+		-- Extra boogje omhoog bij mortier
+		vel = (direction.Unit + Vector3.new(0, 0.52, 0)).Unit * tDef.speed
+	end
+
+	table.insert(activeProjectiles, {
+		part = p,
+		owner = rec,
+		position = origin,
+		velocity = vel,
+		radius = rad,
+		damage = derived.damage,
+		wallDamage = derived.wallDamage,
+		knockback = derived.knockback,
+		gravity = tDef.gravity,
+		bouncesLeft = tDef.bounces,
+		pierceLeft = tDef.pierceWalls,
+		splashRadius = tDef.splashRadius,
+		buildsCover = tDef.buildsCover,
+		life = 4.0,
+	})
+end
+
+function CombatManager.Init()
+	projectilesFolder = Instance.new("Folder")
+	projectilesFolder.Name = "TankyProjectiles"
+	projectilesFolder.Parent = workspace
+
+	Remotes.Get("Fire").OnServerEvent:Connect(function(player, aimPos)
+		local rec = TankManager.GetRecord(player)
+		if not rec or not rec.alive or not rec.tank then
+			return
+		end
+		if typeof(aimPos) ~= "Vector3" then
+			return
+		end
+
+		local derived = TankConfig.ComputeDerived(rec.loadout)
+		local now = os.clock()
+		if now - rec.lastFireTime < derived.cooldown * 0.88 then
+			return
+		end
+		rec.lastFireTime = now
+
+		for _, muzzle in ipairs(rec.tank.muzzles) do
+			local origin = muzzle.WorldPosition
+			local diff = aimPos - origin
+			local dir = if diff.Magnitude > 1 then diff.Unit else muzzle.WorldCFrame.LookVector
+			spawnProjectile(rec, origin, dir, derived)
+
+			Remotes.Get("EffectFX"):FireAllClients({
+				kind = "MuzzleFlash",
+				position = origin,
+				color = (TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue).shot,
+			})
+		end
+	end)
+
+	RunService.Heartbeat:Connect(function(dt)
+		-- 1. Simuleer alle actieve projectielen via raycast-stappen
+		for i = #activeProjectiles, 1, -1 do
+			local proj = activeProjectiles[i]
+			proj.life -= dt
+			if proj.life <= 0 then
+				proj.part:Destroy()
+				table.remove(activeProjectiles, i)
+				continue
+			end
+
+			proj.velocity += Vector3.new(0, -proj.gravity * dt, 0)
+			local step = proj.velocity * dt
+			local nextPos = proj.position + step
+
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			local excludeList: { Instance } = { projectilesFolder }
+			if proj.owner.tank then
+				table.insert(excludeList, proj.owner.tank.model)
+			end
+			if proj.owner.player.Character then
+				table.insert(excludeList, proj.owner.player.Character)
+			end
+			params.FilterDescendantsInstances = excludeList
+
+			local result = workspace:Raycast(proj.position, step, params)
+			if result then
+				local hitPart = result.Instance
+				local hitPos = result.Position
+				local hitNormal = result.Normal
+
+				-- Check of we een vijandelijke tank raken
+				local targetRec = TankManager.GetRecordFromPart(hitPart)
+				if targetRec then
+					if targetRec.team ~= proj.owner.team then
+						local kbDir = (proj.velocity.Unit + Vector3.new(0, 0.25, 0)).Unit
+						TankManager.DamageTank(targetRec, proj.damage, proj.owner, hitPos, kbDir * proj.knockback)
+						if proj.splashRadius > 0 then
+							explodeSplash(proj, hitPos)
+						end
+						proj.part:Destroy()
+						table.remove(activeProjectiles, i)
+						continue
+					end
+				end
+
+				-- Check of we een muur / terrein raken
+				local isDestructible = hitPart:GetAttribute("Destructible") == true
+
+				if proj.buildsCover then
+					ArenaManager.SpawnTemporaryCover(hitPos + hitNormal * (TankConfig.BLOCK_SIZE * 0.5), proj.owner.team)
+					proj.part:Destroy()
+					table.remove(activeProjectiles, i)
+					continue
+				end
+
+				if proj.bouncesLeft > 0 then
+					proj.bouncesLeft -= 1
+					if isDestructible then
+						ArenaManager.DamageBlock(hitPart, proj.wallDamage, hitPos)
+					end
+					proj.velocity = proj.velocity - 2 * proj.velocity:Dot(hitNormal) * hitNormal
+					proj.position = hitPos + hitNormal * 0.4
+					proj.part.CFrame = CFrame.new(proj.position)
+					continue
+				end
+
+				if isDestructible then
+					ArenaManager.DamageBlock(hitPart, proj.wallDamage, hitPos)
+					if proj.pierceLeft > 0 then
+						proj.pierceLeft -= 1
+						proj.position = hitPos + proj.velocity.Unit * (TankConfig.BLOCK_SIZE * 0.6)
+						proj.part.CFrame = CFrame.new(proj.position)
+						continue
+					end
+				end
+
+				if proj.splashRadius > 0 then
+					explodeSplash(proj, hitPos)
+				else
+					Remotes.Get("EffectFX"):FireAllClients({
+						kind = "Impact",
+						position = hitPos,
+						color = proj.part.Color,
+					})
+				end
+
+				proj.part:Destroy()
+				table.remove(activeProjectiles, i)
+				continue
+			end
+
+			proj.position = nextPos
+			proj.part.CFrame = CFrame.new(nextPos)
+		end
+
+		-- 2. Kogel-vs-kogel botsingen (grote kogels kunnen vijandelijke schoten blokkeren!)
+		local toRemove: { [number]: boolean } = {}
+		for a = 1, #activeProjectiles do
+			if toRemove[a] then
+				continue
+			end
+			local pa = activeProjectiles[a]
+			for b = a + 1, #activeProjectiles do
+				if toRemove[b] then
+					continue
+				end
+				local pb = activeProjectiles[b]
+				if pa.owner.team ~= pb.owner.team then
+					local dist = (pa.position - pb.position).Magnitude
+					if dist <= (pa.radius + pb.radius) * 1.15 then
+						-- Grotere kogel wint (of beide verdwijnen bij gelijke grootte)
+						if pa.radius > pb.radius * 1.25 then
+							toRemove[b] = true
+						elseif pb.radius > pa.radius * 1.25 then
+							toRemove[a] = true
+						else
+							toRemove[a] = true
+							toRemove[b] = true
+						end
+						Remotes.Get("EffectFX"):FireAllClients({
+							kind = "Impact",
+							position = (pa.position + pb.position) * 0.5,
+							color = Color3.new(1, 1, 1),
+						})
+					end
+				end
+			end
+		end
+
+		for idx = #activeProjectiles, 1, -1 do
+			if toRemove[idx] then
+				activeProjectiles[idx].part:Destroy()
+				table.remove(activeProjectiles, idx)
+			end
+		end
+	end)
+end
+
+return CombatManager

@@ -1,0 +1,37 @@
+{
+  "name": "Tanky",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "Workspace": {
+      "$properties": {
+        "FilteringEnabled": true
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Ambient": [0.35, 0.38, 0.45],
+        "Brightness": 2.2,
+        "ClockTime": 13.5,
+        "GlobalShadows": true,
+        "OutdoorAmbient": [0.45, 0.5, 0.58]
+      }
+    }
+  }
+}

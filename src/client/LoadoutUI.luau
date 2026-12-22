@@ -1,0 +1,629 @@
+--!strict
+-- LoadoutUI.luau: Strakke arcade HUD + [B] Loadout & 15-Statpoints builder (live toepasbaar zonder lobby-wachttijd).
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local TankConfig = require(Shared.TankConfig)
+local Remotes = require(Shared.Remotes)
+
+local TankCamera = require(script.Parent.TankCamera)
+local TankController = require(script.Parent.TankController)
+
+local LoadoutUI = {}
+
+local localPlayer = Players.LocalPlayer
+local playerState = {
+	team = "Blue",
+	loadout = TankConfig.GetDefaultLoadout(),
+	level = 1,
+	xp = 0,
+	xpNeeded = 100,
+	hp = 100,
+	maxHP = 100,
+	alive = true,
+}
+
+local draftLoadout: TankConfig.Loadout = TankConfig.GetDefaultLoadout()
+local drawerOpen = false
+
+-- UI Referenties
+local screenGui: ScreenGui
+local blueScoreLbl: TextLabel
+local redScoreLbl: TextLabel
+local timerLbl: TextLabel
+local hpFill: Frame
+local hpText: TextLabel
+local reloadFill: Frame
+local levelLbl: TextLabel
+local xpFill: Frame
+local hintLbl: TextLabel
+local crosshairFrame: Frame
+local toastLbl: TextLabel
+local drawerFrame: Frame
+local pointsRemainingLbl: TextLabel
+
+local shapeButtons: { [string]: TextButton } = {}
+local hullButtons: { [string]: TextButton } = {}
+local turretButtons: { [string]: TextButton } = {}
+local statValueLabels: { [string]: TextLabel } = {}
+local statBarFills: { [string]: Frame } = {}
+
+local function cloneLoadout(src: TankConfig.Loadout): TankConfig.Loadout
+	return {
+		shape = src.shape,
+		hull = src.hull,
+		turret = src.turret,
+		stats = {
+			Armor = src.stats.Armor,
+			Mobility = src.stats.Mobility,
+			BulletSize = src.stats.BulletSize,
+			Force = src.stats.Force,
+			FireRate = src.stats.FireRate,
+			Damage = src.stats.Damage,
+		},
+	}
+end
+
+local function makeCorner(parent: Instance, radius: number)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+end
+
+local function makeStroke(parent: Instance, color: Color3, thickness: number?)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 1
+	s.Transparency = 0.25
+	s.Parent = parent
+end
+
+local function getUsedPoints(stats: TankConfig.StatMap): number
+	local sum = 0
+	for _, entry in ipairs(TankConfig.STAT_ORDER) do
+		sum += (stats :: any)[entry.id] or 0
+	end
+	return sum
+end
+
+local function refreshDrawerVisuals()
+	for id, btn in pairs(shapeButtons) do
+		local active = draftLoadout.shape == id
+		btn.BackgroundColor3 = if active then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(36, 42, 56)
+	end
+	for id, btn in pairs(hullButtons) do
+		local active = draftLoadout.hull == id
+		btn.BackgroundColor3 = if active then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(36, 42, 56)
+	end
+	for id, btn in pairs(turretButtons) do
+		local active = draftLoadout.turret == id
+		btn.BackgroundColor3 = if active then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(36, 42, 56)
+	end
+
+	local used = getUsedPoints(draftLoadout.stats)
+	local left = TankConfig.STAT_BUDGET - used
+	pointsRemainingLbl.Text = string.format("Statpoints over: %d / %d", left, TankConfig.STAT_BUDGET)
+
+	for _, entry in ipairs(TankConfig.STAT_ORDER) do
+		local v = (draftLoadout.stats :: any)[entry.id] or 0
+		if statValueLabels[entry.id] then
+			statValueLabels[entry.id].Text = tostring(v)
+		end
+		if statBarFills[entry.id] then
+			statBarFills[entry.id].Size = UDim2.fromScale(v / TankConfig.STAT_MAX, 1)
+		end
+	end
+end
+
+local function setDrawerOpen(open: boolean)
+	drawerOpen = open
+	drawerFrame.Visible = open
+	crosshairFrame.Visible = not open
+	TankCamera.SetMouseLocked(not open)
+	if open then
+		draftLoadout = cloneLoadout(playerState.loadout)
+		refreshDrawerVisuals()
+	end
+end
+
+function LoadoutUI.ShowToast(text: string, color: Color3?)
+	toastLbl.Text = text
+	toastLbl.TextColor3 = color or Color3.fromRGB(255, 224, 96)
+	toastLbl.Visible = true
+	task.delay(2.4, function()
+		if toastLbl.Text == text then
+			toastLbl.Visible = false
+		end
+	end)
+end
+
+function LoadoutUI.FlashHitMarker()
+	for _, child in ipairs(crosshairFrame:GetChildren()) do
+		if child:IsA("Frame") then
+			child.BackgroundColor3 = Color3.fromRGB(255, 92, 92)
+		end
+	end
+	task.delay(0.12, function()
+		for _, child in ipairs(crosshairFrame:GetChildren()) do
+			if child:IsA("Frame") then
+				child.BackgroundColor3 = Color3.new(1, 1, 1)
+			end
+		end
+	end)
+end
+
+function LoadoutUI.ApplyServerState(data: any)
+	playerState = data
+	TankController.SetLoadout(data.loadout)
+
+	local hpRatio = math.clamp(data.hp / math.max(1, data.maxHP), 0, 1)
+	hpFill.Size = UDim2.fromScale(hpRatio, 1)
+	hpText.Text = string.format("%d / %d HP", math.max(0, math.round(data.hp)), math.round(data.maxHP))
+
+	levelLbl.Text = string.format("LVL %d", data.level)
+	xpFill.Size = UDim2.fromScale(math.clamp(data.xp / math.max(1, data.xpNeeded), 0, 1), 1)
+
+	local hullDef = TankConfig.HULLS[data.loadout.hull]
+	if hullDef then
+		hintLbl.Text = string.format("%s · %s  |  [B] Loadout  |  [Alt] Muis", hullDef.label, hullDef.desc)
+	end
+end
+
+function LoadoutUI.UpdateHUD()
+	local bScore = ReplicatedStorage:GetAttribute("BlueScore") or 0
+	local rScore = ReplicatedStorage:GetAttribute("RedScore") or 0
+	blueScoreLbl.Text = tostring(bScore)
+	redScoreLbl.Text = tostring(rScore)
+
+	local rem = ReplicatedStorage:GetAttribute("ArenaResetTimer") :: number? or 300
+	local mins = math.floor(rem / 60)
+	local secs = rem % 60
+	timerLbl.Text = string.format("RESET %d:%02d", mins, secs)
+
+	reloadFill.Size = UDim2.fromScale(TankController.GetReloadProgress(), 1)
+end
+
+function LoadoutUI.Init()
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+	screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "TankyHUD"
+	screenGui.ResetOnSpawn = false
+	screenGui.IgnoreGuiInset = true
+	screenGui.Parent = playerGui
+
+	-- 1. TOP SCORE + RESET TIMER
+	local topBar = Instance.new("Frame")
+	topBar.Size = UDim2.fromOffset(300, 40)
+	topBar.Position = UDim2.new(0.5, -150, 0, 14)
+	topBar.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+	topBar.BackgroundTransparency = 0.15
+	topBar.BorderSizePixel = 0
+	topBar.Parent = screenGui
+	makeCorner(topBar, 10)
+	makeStroke(topBar, Color3.fromRGB(90, 106, 134))
+
+	blueScoreLbl = Instance.new("TextLabel")
+	blueScoreLbl.Size = UDim2.new(0.28, 0, 1, 0)
+	blueScoreLbl.BackgroundTransparency = 1
+	blueScoreLbl.Text = "0"
+	blueScoreLbl.TextColor3 = Color3.fromRGB(82, 174, 255)
+	blueScoreLbl.Font = Enum.Font.GothamBlack
+	blueScoreLbl.TextSize = 20
+	blueScoreLbl.Parent = topBar
+
+	timerLbl = Instance.new("TextLabel")
+	timerLbl.Size = UDim2.new(0.44, 0, 1, 0)
+	timerLbl.Position = UDim2.fromScale(0.28, 0)
+	timerLbl.BackgroundTransparency = 1
+	timerLbl.Text = "RESET 5:00"
+	timerLbl.TextColor3 = Color3.fromRGB(220, 228, 242)
+	timerLbl.Font = Enum.Font.GothamBold
+	timerLbl.TextSize = 13
+	timerLbl.Parent = topBar
+
+	redScoreLbl = Instance.new("TextLabel")
+	redScoreLbl.Size = UDim2.new(0.28, 0, 1, 0)
+	redScoreLbl.Position = UDim2.fromScale(0.72, 0)
+	redScoreLbl.BackgroundTransparency = 1
+	redScoreLbl.Text = "0"
+	redScoreLbl.TextColor3 = Color3.fromRGB(255, 98, 106)
+	redScoreLbl.Font = Enum.Font.GothamBlack
+	redScoreLbl.TextSize = 20
+	redScoreLbl.Parent = topBar
+
+	-- 2. TOP LEFT: LEVEL + LOADOUT KNOP
+	local topLeft = Instance.new("Frame")
+	topLeft.Size = UDim2.fromOffset(180, 68)
+	topLeft.Position = UDim2.fromOffset(16, 16)
+	topLeft.BackgroundTransparency = 1
+	topLeft.Parent = screenGui
+
+	local openBtn = Instance.new("TextButton")
+	openBtn.Size = UDim2.fromOffset(172, 34)
+	openBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
+	openBtn.Text = "[B] Loadout & Stats"
+	openBtn.TextColor3 = Color3.new(1, 1, 1)
+	openBtn.Font = Enum.Font.GothamBold
+	openBtn.TextSize = 13
+	openBtn.BorderSizePixel = 0
+	openBtn.Parent = topLeft
+	makeCorner(openBtn, 8)
+	openBtn.MouseButton1Click:Connect(function()
+		setDrawerOpen(not drawerOpen)
+	end)
+
+	levelLbl = Instance.new("TextLabel")
+	levelLbl.Size = UDim2.fromOffset(172, 16)
+	levelLbl.Position = UDim2.fromOffset(0, 40)
+	levelLbl.BackgroundTransparency = 1
+	levelLbl.Text = "LVL 1"
+	levelLbl.TextXAlignment = Enum.TextXAlignment.Left
+	levelLbl.TextColor3 = Color3.fromRGB(240, 244, 252)
+	levelLbl.Font = Enum.Font.GothamBold
+	levelLbl.TextSize = 12
+	levelLbl.Parent = topLeft
+
+	local xpBg = Instance.new("Frame")
+	xpBg.Size = UDim2.fromOffset(172, 7)
+	xpBg.Position = UDim2.fromOffset(0, 58)
+	xpBg.BackgroundColor3 = Color3.fromRGB(28, 34, 46)
+	xpBg.BorderSizePixel = 0
+	xpBg.Parent = topLeft
+	makeCorner(xpBg, 4)
+
+	xpFill = Instance.new("Frame")
+	xpFill.Size = UDim2.fromScale(0, 1)
+	xpFill.BackgroundColor3 = Color3.fromRGB(248, 206, 62)
+	xpFill.BorderSizePixel = 0
+	xpFill.Parent = xpBg
+	makeCorner(xpFill, 4)
+
+	-- 3. BOTTOM HUD: HP + RELOAD + HINT
+	local bottomBox = Instance.new("Frame")
+	bottomBox.Size = UDim2.fromOffset(360, 68)
+	bottomBox.Position = UDim2.new(0.5, -180, 1, -84)
+	bottomBox.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+	bottomBox.BackgroundTransparency = 0.2
+	bottomBox.BorderSizePixel = 0
+	bottomBox.Parent = screenGui
+	makeCorner(bottomBox, 10)
+	makeStroke(bottomBox, Color3.fromRGB(80, 94, 120))
+
+	local hpBg = Instance.new("Frame")
+	hpBg.Size = UDim2.new(1, -24, 0, 20)
+	hpBg.Position = UDim2.fromOffset(12, 10)
+	hpBg.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
+	hpBg.BorderSizePixel = 0
+	hpBg.Parent = bottomBox
+	makeCorner(hpBg, 6)
+
+	hpFill = Instance.new("Frame")
+	hpFill.Size = UDim2.fromScale(1, 1)
+	hpFill.BackgroundColor3 = Color3.fromRGB(58, 210, 134)
+	hpFill.BorderSizePixel = 0
+	hpFill.Parent = hpBg
+	makeCorner(hpFill, 6)
+
+	hpText = Instance.new("TextLabel")
+	hpText.Size = UDim2.fromScale(1, 1)
+	hpText.BackgroundTransparency = 1
+	hpText.Text = "100 / 100 HP"
+	hpText.TextColor3 = Color3.new(1, 1, 1)
+	hpText.Font = Enum.Font.GothamBold
+	hpText.TextSize = 12
+	hpText.Parent = hpBg
+
+	local reloadBg = Instance.new("Frame")
+	reloadBg.Size = UDim2.new(1, -24, 0, 6)
+	reloadBg.Position = UDim2.fromOffset(12, 34)
+	reloadBg.BackgroundColor3 = Color3.fromRGB(40, 46, 60)
+	reloadBg.BorderSizePixel = 0
+	reloadBg.Parent = bottomBox
+	makeCorner(reloadBg, 3)
+
+	reloadFill = Instance.new("Frame")
+	reloadFill.Size = UDim2.fromScale(1, 1)
+	reloadFill.BackgroundColor3 = Color3.fromRGB(255, 206, 72)
+	reloadFill.BorderSizePixel = 0
+	reloadFill.Parent = reloadBg
+	makeCorner(reloadFill, 3)
+
+	hintLbl = Instance.new("TextLabel")
+	hintLbl.Size = UDim2.new(1, -20, 0, 20)
+	hintLbl.Position = UDim2.fromOffset(10, 44)
+	hintLbl.BackgroundTransparency = 1
+	hintLbl.Text = "[B] Loadout & Stats  |  Klik = Schiet"
+	hintLbl.TextColor3 = Color3.fromRGB(186, 198, 218)
+	hintLbl.Font = Enum.Font.GothamMedium
+	hintLbl.TextSize = 11
+	hintLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	hintLbl.Parent = bottomBox
+
+	-- 4. CROSSHAIR
+	crosshairFrame = Instance.new("Frame")
+	crosshairFrame.Size = UDim2.fromOffset(24, 24)
+	crosshairFrame.Position = UDim2.new(0.5, -12, 0.5, -12)
+	crosshairFrame.BackgroundTransparency = 1
+	crosshairFrame.Parent = screenGui
+
+	local bars = {
+		{ size = UDim2.fromOffset(2, 7), pos = UDim2.fromOffset(11, 0) },
+		{ size = UDim2.fromOffset(2, 7), pos = UDim2.fromOffset(11, 17) },
+		{ size = UDim2.fromOffset(7, 2), pos = UDim2.fromOffset(0, 11) },
+		{ size = UDim2.fromOffset(7, 2), pos = UDim2.fromOffset(17, 11) },
+	}
+	for _, b in ipairs(bars) do
+		local f = Instance.new("Frame")
+		f.Size = b.size
+		f.Position = b.pos
+		f.BackgroundColor3 = Color3.new(1, 1, 1)
+		f.BorderSizePixel = 0
+		f.Parent = crosshairFrame
+	end
+
+	-- 5. TOAST BANNER
+	toastLbl = Instance.new("TextLabel")
+	toastLbl.Size = UDim2.fromOffset(360, 36)
+	toastLbl.Position = UDim2.new(0.5, -180, 0, 68)
+	toastLbl.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+	toastLbl.BackgroundTransparency = 0.2
+	toastLbl.Text = ""
+	toastLbl.TextColor3 = Color3.fromRGB(255, 224, 96)
+	toastLbl.Font = Enum.Font.GothamBlack
+	toastLbl.TextSize = 18
+	toastLbl.Visible = false
+	toastLbl.Parent = screenGui
+	makeCorner(toastLbl, 8)
+
+	-- 6. LOADOUT & STATPOINTS DRAWER ([B])
+	drawerFrame = Instance.new("Frame")
+	drawerFrame.Size = UDim2.fromOffset(440, 540)
+	drawerFrame.Position = UDim2.new(0.5, -220, 0.5, -270)
+	drawerFrame.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+	drawerFrame.BackgroundTransparency = 0.04
+	drawerFrame.BorderSizePixel = 0
+	drawerFrame.Visible = false
+	drawerFrame.Parent = screenGui
+	makeCorner(drawerFrame, 12)
+	makeStroke(drawerFrame, Color3.fromRGB(92, 110, 140), 1.5)
+
+	local header = Instance.new("TextLabel")
+	header.Size = UDim2.new(1, -24, 0, 32)
+	header.Position = UDim2.fromOffset(14, 10)
+	header.BackgroundTransparency = 1
+	header.Text = "TANK LOADOUT & STATPOINTS"
+	header.TextXAlignment = Enum.TextXAlignment.Left
+	header.TextColor3 = Color3.new(1, 1, 1)
+	header.Font = Enum.Font.GothamBlack
+	header.TextSize = 16
+	header.Parent = drawerFrame
+
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Size = UDim2.new(1, -24, 1, -104)
+	scroll.Position = UDim2.fromOffset(12, 46)
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.CanvasSize = UDim2.fromOffset(0, 640)
+	scroll.ScrollBarThickness = 5
+	scroll.Parent = drawerFrame
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 10)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = scroll
+
+	local function addSectionTitle(title: string, order: number)
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, 0, 0, 18)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = title
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextColor3 = Color3.fromRGB(165, 180, 205)
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 12
+		lbl.LayoutOrder = order
+		lbl.Parent = scroll
+		return lbl
+	end
+
+	local function addButtonGrid(items: { { id: string, label: string } }, cols: number, order: number, store: { [string]: TextButton }, onPick: (string) -> ())
+		local rows = math.ceil(#items / cols)
+		local gridHolder = Instance.new("Frame")
+		gridHolder.Size = UDim2.new(1, -6, 0, rows * 34 + (rows - 1) * 6)
+		gridHolder.BackgroundTransparency = 1
+		gridHolder.LayoutOrder = order
+		gridHolder.Parent = scroll
+
+		local grid = Instance.new("UIGridLayout")
+		grid.CellSize = UDim2.new(1 / cols, -6, 0, 32)
+		grid.CellPadding = UDim2.fromOffset(6, 6)
+		grid.Parent = gridHolder
+
+		for _, item in ipairs(items) do
+			local btn = Instance.new("TextButton")
+			btn.BackgroundColor3 = Color3.fromRGB(36, 42, 56)
+			btn.Text = item.label
+			btn.TextColor3 = Color3.new(1, 1, 1)
+			btn.Font = Enum.Font.GothamMedium
+			btn.TextSize = 12
+			btn.BorderSizePixel = 0
+			btn.Parent = gridHolder
+			makeCorner(btn, 6)
+			btn.MouseButton1Click:Connect(function()
+				onPick(item.id)
+				refreshDrawerVisuals()
+			end)
+			store[item.id] = btn
+		end
+	end
+
+	addSectionTitle("TURRET VORM", 1)
+	addButtonGrid(TankConfig.SHAPES, 3, 2, shapeButtons, function(id)
+		draftLoadout.shape = id
+	end)
+
+	addSectionTitle("ROMP (BEWEEGSTIJL)", 3)
+	local hullItems = {}
+	for _, id in ipairs(TankConfig.HULL_ORDER) do
+		table.insert(hullItems, { id = id, label = TankConfig.HULLS[id].label })
+	end
+	addButtonGrid(hullItems, 3, 4, hullButtons, function(id)
+		draftLoadout.hull = id
+	end)
+
+	addSectionTitle("TURRET (TIER 1 - 3)", 5)
+	local turretItems = {}
+	for _, id in ipairs(TankConfig.TURRET_ORDER) do
+		local t = TankConfig.TURRETS[id]
+		table.insert(turretItems, { id = id, label = string.format("T%d · %s", t.tier, t.label) })
+	end
+	addButtonGrid(turretItems, 2, 6, turretButtons, function(id)
+		draftLoadout.turret = id
+	end)
+
+	pointsRemainingLbl = addSectionTitle("STATPOINTS OVER: 0 / 15", 7)
+
+	-- Stat rows (+/-)
+	for idx, entry in ipairs(TankConfig.STAT_ORDER) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 30)
+		row.BackgroundColor3 = Color3.fromRGB(30, 35, 48)
+		row.BorderSizePixel = 0
+		row.LayoutOrder = 10 + idx
+		row.Parent = scroll
+		makeCorner(row, 6)
+
+		local nameL = Instance.new("TextLabel")
+		nameL.Size = UDim2.new(0.45, 0, 1, 0)
+		nameL.Position = UDim2.fromOffset(8, 0)
+		nameL.BackgroundTransparency = 1
+		nameL.Text = entry.label
+		nameL.TextXAlignment = Enum.TextXAlignment.Left
+		nameL.TextColor3 = Color3.fromRGB(230, 236, 246)
+		nameL.Font = Enum.Font.GothamMedium
+		nameL.TextSize = 12
+		nameL.Parent = row
+
+		local barBg = Instance.new("Frame")
+		barBg.Size = UDim2.new(0.27, 0, 0, 8)
+		barBg.Position = UDim2.new(0.47, 0, 0.5, -4)
+		barBg.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+		barBg.BorderSizePixel = 0
+		barBg.Parent = row
+		makeCorner(barBg, 4)
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.fromScale(0, 1)
+		fill.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
+		fill.BorderSizePixel = 0
+		fill.Parent = barBg
+		makeCorner(fill, 4)
+		statBarFills[entry.id] = fill
+
+		local minusBtn = Instance.new("TextButton")
+		minusBtn.Size = UDim2.fromOffset(24, 22)
+		minusBtn.Position = UDim2.new(1, -84, 0.5, -11)
+		minusBtn.BackgroundColor3 = Color3.fromRGB(54, 62, 78)
+		minusBtn.Text = "-"
+		minusBtn.TextColor3 = Color3.new(1, 1, 1)
+		minusBtn.Font = Enum.Font.GothamBold
+		minusBtn.TextSize = 14
+		minusBtn.BorderSizePixel = 0
+		minusBtn.Parent = row
+		makeCorner(minusBtn, 5)
+
+		local valLbl = Instance.new("TextLabel")
+		valLbl.Size = UDim2.fromOffset(24, 22)
+		valLbl.Position = UDim2.new(1, -58, 0.5, -11)
+		valLbl.BackgroundTransparency = 1
+		valLbl.Text = "0"
+		valLbl.TextColor3 = Color3.new(1, 1, 1)
+		valLbl.Font = Enum.Font.GothamBold
+		valLbl.TextSize = 13
+		valLbl.Parent = row
+		statValueLabels[entry.id] = valLbl
+
+		local plusBtn = Instance.new("TextButton")
+		plusBtn.Size = UDim2.fromOffset(24, 22)
+		plusBtn.Position = UDim2.new(1, -32, 0.5, -11)
+		plusBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
+		plusBtn.Text = "+"
+		plusBtn.TextColor3 = Color3.new(1, 1, 1)
+		plusBtn.Font = Enum.Font.GothamBold
+		plusBtn.TextSize = 14
+		plusBtn.BorderSizePixel = 0
+		plusBtn.Parent = row
+		makeCorner(plusBtn, 5)
+
+		minusBtn.MouseButton1Click:Connect(function()
+			local cur = (draftLoadout.stats :: any)[entry.id] or 0
+			if cur > TankConfig.STAT_MIN then
+				(draftLoadout.stats :: any)[entry.id] = cur - 1
+				refreshDrawerVisuals()
+			end
+		end)
+
+		plusBtn.MouseButton1Click:Connect(function()
+			local cur = (draftLoadout.stats :: any)[entry.id] or 0
+			if cur < TankConfig.STAT_MAX and getUsedPoints(draftLoadout.stats) < TankConfig.STAT_BUDGET then
+				(draftLoadout.stats :: any)[entry.id] = cur + 1
+				refreshDrawerVisuals()
+			end
+		end)
+	end
+
+	-- Apply & Close buttons
+	local applyBtn = Instance.new("TextButton")
+	applyBtn.Size = UDim2.new(0.62, -16, 0, 38)
+	applyBtn.Position = UDim2.new(0, 14, 1, -48)
+	applyBtn.BackgroundColor3 = Color3.fromRGB(48, 198, 128)
+	applyBtn.Text = "Direct Toepassen"
+	applyBtn.TextColor3 = Color3.new(1, 1, 1)
+	applyBtn.Font = Enum.Font.GothamBlack
+	applyBtn.TextSize = 14
+	applyBtn.BorderSizePixel = 0
+	applyBtn.Parent = drawerFrame
+	makeCorner(applyBtn, 8)
+	applyBtn.MouseButton1Click:Connect(function()
+		Remotes.Get("UpdateLoadout"):FireServer(draftLoadout)
+		setDrawerOpen(false)
+	end)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.new(0.38, -16, 0, 38)
+	closeBtn.Position = UDim2.new(0.62, 6, 1, -48)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(64, 72, 88)
+	closeBtn.Text = "Sluiten [B]"
+	closeBtn.TextColor3 = Color3.new(1, 1, 1)
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 13
+	closeBtn.BorderSizePixel = 0
+	closeBtn.Parent = drawerFrame
+	makeCorner(closeBtn, 8)
+	closeBtn.MouseButton1Click:Connect(function()
+		setDrawerOpen(false)
+	end)
+
+	-- Keybinds: B = Loadout drawer, LeftAlt = vrijgeven muis
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.B then
+			setDrawerOpen(not drawerOpen)
+		elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
+			if not drawerOpen then
+				TankCamera.SetMouseLocked(not TankCamera.IsMouseLocked())
+			end
+		end
+	end)
+
+	refreshDrawerVisuals()
+	TankCamera.SetMouseLocked(true)
+end
+
+return LoadoutUI
