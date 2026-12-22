@@ -244,6 +244,7 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 
 	attachOverheadBillboard(rec, built.turretPivot)
 	rec.tank = built
+	rec.turretYaw = (built.model:GetAttribute("TurretYaw") :: number?) or 0
 
 	-- Keep avatar weightless & non-colliding so tank drives cleanly with avatar out of hatch
 	for _, desc in ipairs(char:GetDescendants()) do
@@ -297,6 +298,7 @@ function TankManager.RespawnBot(rec: PlayerRecord)
 	attachBotCommander(built, rec.team)
 	attachOverheadBillboard(rec, built.turretPivot)
 	rec.tank = built
+	rec.turretYaw = (built.model:GetAttribute("TurretYaw") :: number?) or 0
 
 	pcall(function()
 		built.chassis:SetNetworkOwner(nil)
@@ -539,26 +541,27 @@ function TankManager.Init()
 		end
 		rec.loadout = TankConfig.SanitizeLoadout(rawLoadout, rec.level)
 		if rec.alive and rec.tank then
-			local curCF = rec.tank.chassis.CFrame
+			local curPos = rec.tank.chassis.Position
 			local ratio = rec.hp / math.max(1, rec.maxHP)
-			TankManager.SpawnTank(player, curCF, ratio)
+			TankManager.SpawnTank(player, CFrame.new(curPos) * CFrame.Angles(0, rec.turretYaw, 0), ratio)
 		else
 			pushState(rec)
 		end
 	end)
 
-	-- Turret aim sync so other players see where you aim
-	Remotes.Get("UpdateAim").OnServerEvent:Connect(function(player, yaw)
+	-- Client-rendered turret & hull yaw sync via attributes (never overwrites Motor6D.C0 on server -> zero rubber-banding)
+	Remotes.Get("UpdateAim").OnServerEvent:Connect(function(player, yaw, hullYaw)
 		local rec = records[player]
 		if not rec or not rec.alive or not rec.tank then
 			return
 		end
-		if typeof(yaw) ~= "number" or yaw ~= yaw then
-			return
+		if typeof(yaw) == "number" and yaw == yaw then
+			rec.turretYaw = yaw
+			rec.tank.model:SetAttribute("TurretYaw", yaw)
 		end
-		rec.turretYaw = yaw
-		local baseY = rec.tank.turretMotor.C0.Position.Y
-		rec.tank.turretMotor.C0 = CFrame.new(0, baseY, 0) * CFrame.Angles(0, yaw, 0)
+		if typeof(hullYaw) == "number" and hullYaw == hullYaw then
+			rec.tank.model:SetAttribute("HullYaw", hullYaw)
+		end
 	end)
 end
 

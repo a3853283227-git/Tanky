@@ -3,9 +3,19 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.006"
+ChangelogConfig.CurrentVersion = "v0.007"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.007",
+		date = "22-12-2026",
+		notes = {
+			"Direct cannons now hit instantaneously with crisp neon tracers.",
+			"Upgraded tank collision to a fixed smooth cylinder and moved turret/hull rendering fully to the client.",
+			"Balanced bot aim with human reaction lag and spread, lowered base movement speed by 50%, and added a global speed control in Admin.",
+			"Added a slim vertical reload bar right beside the crosshair.",
+		},
+	},
 	{
 		version = "v0.006",
 		date = "22-12-2026",

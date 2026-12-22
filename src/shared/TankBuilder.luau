@@ -1,5 +1,5 @@
 --!strict
--- TankBuilder.luau: Bouwt een strakke arcade 3D-tank met romp, turret-vorm, loop en open luik voor de Roblox-avatar.
+-- TankBuilder.luau: Builds a clean arcade 3D tank with a fixed circular cylinder collisionbox, decoupled HullMotor, and client-rendered TurretMotor.
 
 local TankConfig = require(script.Parent.TankConfig)
 
@@ -48,8 +48,11 @@ end
 export type BuiltTank = {
 	model: Model,
 	chassis: Part,
+	hullPivot: Part,
+	hullMotor: Motor6D,
 	turretPivot: Part,
 	turretMotor: Motor6D,
+	turretBaseY: number,
 	seat: Seat,
 	muzzles: { Attachment },
 }
@@ -60,27 +63,49 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	local barrelRadius = 0.45 + loadout.stats.BulletSize * 0.1
 	local muzzleRingScale = 1.24 + loadout.stats.Force * 0.08
 
+	-- Extract initial facing yaw from spawnCFrame, but keep Chassis world-aligned (fixed collision orientation!)
+	local spawnLook = spawnCFrame.LookVector
+	local initialYaw = math.atan2(-spawnLook.X, -spawnLook.Z)
+	local rootCF = CFrame.new(spawnCFrame.Position) -- Fixed upright orientation (never spins in yaw!)
+
 	local model = Instance.new("Model")
 	model.Name = "TankModel"
 
-	-- Primary physics body (Chassis)
+	-- Primary physics root (non-colliding upright anchor; fixed circular cylinder handles all collisions)
 	local chassisHeight = 2.0
 	local chassisW = 6.2 * armorScale
 	local chassisL = 7.4 * armorScale
+	local collisionDiameter = 6.4 * armorScale
+
 	local chassis = makePart({
 		name = "Chassis",
-		size = Vector3.new(chassisW, chassisHeight, chassisL),
-		cframe = spawnCFrame,
+		size = Vector3.new(2.0, chassisHeight, 2.0),
+		cframe = rootCF,
 		color = palette.secondary,
-		canCollide = true,
+		canCollide = false,
 		massless = false,
-		transparency = 1, -- Collision root; zichtbare romp-parts worden eraan gelast
+		transparency = 1,
 		parent = model,
 	})
-	chassis.CustomPhysicalProperties = PhysicalProperties.new(1.5, 0.35, 0.05, 1, 1)
+	chassis.CustomPhysicalProperties = PhysicalProperties.new(1.6, 0.35, 0.05, 1, 1)
 	model.PrimaryPart = chassis
 
-	-- Physics attachments voor client movement
+	-- Fixed 360-degree circular cylinder collider (flat bottom on floor, zero snagging corners!)
+	local collider = makePart({
+		name = "CollisionCylinder",
+		size = Vector3.new(chassisHeight, collisionDiameter, collisionDiameter),
+		cframe = rootCF * CFrame.Angles(0, 0, math.rad(90)),
+		color = palette.secondary,
+		shape = Enum.PartType.Cylinder,
+		canCollide = true,
+		massless = true,
+		transparency = 1,
+		parent = model,
+	})
+	collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.05, 1, 1)
+	weld(chassis, collider)
+
+	-- Physics attachments for movement & surface alignment
 	local rootAtt = Instance.new("Attachment")
 	rootAtt.Name = "RootAttachment"
 	rootAtt.Parent = chassis
@@ -101,11 +126,29 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	alignOri.Mode = Enum.OrientationAlignmentMode.OneAttachment
 	alignOri.MaxTorque = 360000
 	alignOri.Responsiveness = 48
-	alignOri.CFrame = spawnCFrame.Rotation
+	alignOri.CFrame = CFrame.identity
 	alignOri.Enabled = true
 	alignOri.Parent = chassis
 
-	-- 1. HULL VISUALS
+	-- 1. HULL VISUAL PIVOT + MOTOR6D (visual hull rotates smoothly without changing collisionbox!)
+	local hullCF = rootCF * CFrame.Angles(0, initialYaw, 0)
+	local hullPivot = makePart({
+		name = "HullPivot",
+		size = Vector3.new(1, 1, 1),
+		cframe = hullCF,
+		color = palette.secondary,
+		transparency = 1,
+		parent = model,
+	})
+
+	local hullMotor = Instance.new("Motor6D")
+	hullMotor.Name = "HullMotor"
+	hullMotor.Part0 = chassis
+	hullMotor.Part1 = hullPivot
+	hullMotor.C0 = CFrame.Angles(0, initialYaw, 0)
+	hullMotor.C1 = CFrame.new()
+	hullMotor.Parent = chassis
+
 	local hullType = loadout.hull
 	local turretBaseY = 1.15
 
@@ -113,54 +156,53 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		local body = makePart({
 			name = "HullBody",
 			size = Vector3.new(chassisW * 0.72, 1.5, chassisL * 0.88),
-			cframe = spawnCFrame * CFrame.new(0, 0.15, 0),
+			cframe = hullCF * CFrame.new(0, 0.15, 0),
 			color = palette.secondary,
 			parent = model,
 		})
-		weld(chassis, body)
+		weld(hullPivot, body)
 
 		for _, side in ipairs({ -1, 1 }) do
 			local tread = makePart({
 				name = "Tread",
 				size = Vector3.new(1.35 * armorScale, 1.65, chassisL),
-				cframe = spawnCFrame * CFrame.new(side * chassisW * 0.43, -0.15, 0),
+				cframe = hullCF * CFrame.new(side * chassisW * 0.43, -0.15, 0),
 				color = DARK_METAL,
 				parent = model,
 			})
-			weld(chassis, tread)
+			weld(hullPivot, tread)
 		end
 
 		local bumper = makePart({
 			name = "FrontBumper",
 			size = Vector3.new(chassisW * 0.65, 0.6, 0.65),
-			cframe = spawnCFrame * CFrame.new(0, 0.05, -chassisL * 0.47),
+			cframe = hullCF * CFrame.new(0, 0.05, -chassisL * 0.47),
 			color = palette.accent,
 			parent = model,
 		})
-		weld(chassis, bumper)
+		weld(hullPivot, bumper)
 	elseif hullType == "Wallclimber" then
 		local body = makePart({
 			name = "HullBody",
 			size = Vector3.new(chassisW * 0.7, 1.5, chassisL * 0.82),
-			cframe = spawnCFrame * CFrame.new(0, 0.15, 0.25),
+			cframe = hullCF * CFrame.new(0, 0.15, 0.25),
 			color = palette.secondary,
 			parent = model,
 		})
-		weld(chassis, body)
+		weld(hullPivot, body)
 
 		for _, side in ipairs({ -1, 1 }) do
 			local tx = side * chassisW * 0.44
 			local tread = makePart({
 				name = "MainTread",
 				size = Vector3.new(1.35 * armorScale, 1.65, chassisL * 0.88),
-				cframe = spawnCFrame * CFrame.new(tx, -0.15, 0.25),
+				cframe = hullCF * CFrame.new(tx, -0.15, 0.25),
 				color = DARK_METAL,
 				parent = model,
 			})
-			weld(chassis, tread)
+			weld(hullPivot, tread)
 
-			-- Schuine voorrups naar boven (kenmerkende Wallclimber snuit)
-			local noseCF = spawnCFrame * CFrame.new(tx, 0.3, -chassisL * 0.44) * CFrame.Angles(math.rad(38), 0, 0)
+			local noseCF = hullCF * CFrame.new(tx, 0.3, -chassisL * 0.44) * CFrame.Angles(math.rad(38), 0, 0)
 			local nose = makePart({
 				name = "ClimberNose",
 				size = Vector3.new(1.3 * armorScale, 1.25, 2.5),
@@ -168,9 +210,8 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 				color = DARK_METAL,
 				parent = model,
 			})
-			weld(chassis, nose)
+			weld(hullPivot, nose)
 
-			-- Uitstekende klim-klauwen op de voorrups
 			for _, offsetZ in ipairs({ -0.8, 0.0, 0.8 }) do
 				local claw = makePart({
 					name = "ClimberClaw",
@@ -179,52 +220,52 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 					color = palette.accent,
 					parent = model,
 				})
-				weld(chassis, claw)
+				weld(hullPivot, claw)
 			end
 		end
 
 		local bar = makePart({
 			name = "ClimberBar",
 			size = Vector3.new(chassisW * 0.74, 0.5, 0.6),
-			cframe = spawnCFrame * CFrame.new(0, 0.35, -chassisL * 0.44),
+			cframe = hullCF * CFrame.new(0, 0.35, -chassisL * 0.44),
 			color = palette.accent,
 			parent = model,
 		})
-		weld(chassis, bar)
+		weld(hullPivot, bar)
 	elseif hullType == "Hover" then
 		turretBaseY = 1.35
 		local disc = makePart({
 			name = "HoverBody",
 			size = Vector3.new(1.3, chassisW * 1.05, chassisW * 1.05),
-			cframe = spawnCFrame * CFrame.new(0, 0.25, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			cframe = hullCF * CFrame.new(0, 0.25, 0) * CFrame.Angles(0, 0, math.rad(90)),
 			color = palette.secondary,
 			shape = Enum.PartType.Cylinder,
 			parent = model,
 		})
-		weld(chassis, disc)
+		weld(hullPivot, disc)
 
 		for _, sx in ipairs({ -1, 1 }) do
 			for _, sz in ipairs({ -1, 1 }) do
 				local pod = makePart({
 					name = "HoverPod",
 					size = Vector3.new(0.95, 1.6, 1.6),
-					cframe = spawnCFrame * CFrame.new(sx * chassisW * 0.38, -0.25, sz * chassisL * 0.34) * CFrame.Angles(0, 0, math.rad(90)),
+					cframe = hullCF * CFrame.new(sx * chassisW * 0.38, -0.25, sz * chassisL * 0.34) * CFrame.Angles(0, 0, math.rad(90)),
 					color = DARK_METAL,
 					shape = Enum.PartType.Cylinder,
 					parent = model,
 				})
-				weld(chassis, pod)
+				weld(hullPivot, pod)
 
 				local glow = makePart({
 					name = "HoverGlow",
 					size = Vector3.new(0.28, 1.25, 1.25),
-					cframe = spawnCFrame * CFrame.new(sx * chassisW * 0.38, -0.68, sz * chassisL * 0.34) * CFrame.Angles(0, 0, math.rad(90)),
+					cframe = hullCF * CFrame.new(sx * chassisW * 0.38, -0.68, sz * chassisL * 0.34) * CFrame.Angles(0, 0, math.rad(90)),
 					color = palette.accent,
 					shape = Enum.PartType.Cylinder,
 					material = Enum.Material.Neon,
 					parent = model,
 				})
-				weld(chassis, glow)
+				weld(hullPivot, glow)
 			end
 		end
 	elseif hullType == "Spring" then
@@ -232,33 +273,33 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		local deck = makePart({
 			name = "SpringDeck",
 			size = Vector3.new(chassisW * 0.9, 1.15, chassisL * 0.85),
-			cframe = spawnCFrame * CFrame.new(0, 0.45, 0),
+			cframe = hullCF * CFrame.new(0, 0.45, 0),
 			color = palette.secondary,
 			parent = model,
 		})
-		weld(chassis, deck)
+		weld(hullPivot, deck)
 
 		for _, sx in ipairs({ -1, 1 }) do
 			for _, sz in ipairs({ -1, 1 }) do
 				local leg = makePart({
 					name = "PistonLeg",
 					size = Vector3.new(1.3, 0.7, 0.7),
-					cframe = spawnCFrame * CFrame.new(sx * chassisW * 0.36, -0.3, sz * chassisL * 0.32) * CFrame.Angles(0, 0, math.rad(90)),
+					cframe = hullCF * CFrame.new(sx * chassisW * 0.36, -0.3, sz * chassisL * 0.32) * CFrame.Angles(0, 0, math.rad(90)),
 					color = palette.accent,
 					shape = Enum.PartType.Cylinder,
 					parent = model,
 				})
-				weld(chassis, leg)
+				weld(hullPivot, leg)
 
 				local foot = makePart({
 					name = "SpringFoot",
 					size = Vector3.new(0.45, 1.35, 1.35),
-					cframe = spawnCFrame * CFrame.new(sx * chassisW * 0.36, -0.82, sz * chassisL * 0.32) * CFrame.Angles(0, 0, math.rad(90)),
+					cframe = hullCF * CFrame.new(sx * chassisW * 0.36, -0.82, sz * chassisL * 0.32) * CFrame.Angles(0, 0, math.rad(90)),
 					color = DARK_METAL,
 					shape = Enum.PartType.Cylinder,
 					parent = model,
 				})
-				weld(chassis, foot)
+				weld(hullPivot, foot)
 			end
 		end
 	else -- Rubber
@@ -266,26 +307,26 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		local bumper = makePart({
 			name = "RubberRing",
 			size = Vector3.new(1.3, chassisW * 1.24, chassisW * 1.24),
-			cframe = spawnCFrame * CFrame.new(0, 0.0, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			cframe = hullCF * CFrame.new(0, 0.0, 0) * CFrame.Angles(0, 0, math.rad(90)),
 			color = palette.accent,
 			shape = Enum.PartType.Cylinder,
 			parent = model,
 		})
-		weld(chassis, bumper)
+		weld(hullPivot, bumper)
 
 		local core = makePart({
 			name = "RubberCore",
 			size = Vector3.new(1.65, chassisW * 0.92, chassisW * 0.92),
-			cframe = spawnCFrame * CFrame.new(0, 0.1, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			cframe = hullCF * CFrame.new(0, 0.1, 0) * CFrame.Angles(0, 0, math.rad(90)),
 			color = palette.secondary,
 			shape = Enum.PartType.Cylinder,
 			parent = model,
 		})
-		weld(chassis, core)
+		weld(hullPivot, core)
 	end
 
-	-- 2. TURRET PIVOT + MOTOR6D (draait los van de romp!)
-	local turretCF = spawnCFrame * CFrame.new(0, turretBaseY, 0)
+	-- 2. TURRET PIVOT + MOTOR6D (client-rendered independently of hull!)
+	local turretCF = rootCF * CFrame.new(0, turretBaseY, 0) * CFrame.Angles(0, initialYaw, 0)
 	local turretPivot = makePart({
 		name = "TurretPivot",
 		size = Vector3.new(1, 1, 1),
@@ -299,14 +340,16 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	turretMotor.Name = "TurretMotor"
 	turretMotor.Part0 = chassis
 	turretMotor.Part1 = turretPivot
-	turretMotor.C0 = CFrame.new(0, turretBaseY, 0)
+	turretMotor.C0 = CFrame.new(0, turretBaseY, 0) * CFrame.Angles(0, initialYaw, 0)
 	turretMotor.C1 = CFrame.new()
 	turretMotor.Parent = chassis
 
-	-- 3. TURRET SHAPE (Koepel / Cilinder / Blok)
+	model:SetAttribute("TurretYaw", initialYaw)
+	model:SetAttribute("HullYaw", initialYaw)
+
+	-- 3. TURRET SHAPE (Dome / Cylinder / Box)
 	local topHatchY = 1.8
 	if loadout.shape == "Dome" then
-		-- Zelfde vloeiende koepel-look als jouw eerste Roblox Studio schets
 		local dome = makePart({
 			name = "TurretDome",
 			size = Vector3.new(5.2, 4.1, 5.2),
@@ -340,7 +383,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		topHatchY = 1.95
 	end
 
-	-- 4. OPEN HATCH + SEAT (Avatar steekt standaard boven het luik uit!)
+	-- 4. OPEN HATCH + SEAT (Avatar pops out of hatch!)
 	local hatchOffset = CFrame.new(0, topHatchY, 0.35)
 	local hatchRim = makePart({
 		name = "HatchRim",
@@ -365,7 +408,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	local seat = Instance.new("Seat")
 	seat.Name = "CommanderSeat"
 	seat.Size = Vector3.new(2, 0.4, 2)
-	seat.CFrame = turretCF * CFrame.new(0, topHatchY - 1.35, 0.35) -- Bovenlichaam & hoofd steken strak uit het luik!
+	seat.CFrame = turretCF * CFrame.new(0, topHatchY - 1.35, 0.35)
 	seat.Transparency = 1
 	seat.CanCollide = false
 	seat.Massless = true
@@ -373,7 +416,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	seat.Parent = model
 	weld(turretPivot, seat)
 
-	-- 5. BARREL(S) + MUZZLE ATTACHMENTS (Forward = -Z in Roblox!)
+	-- 5. BARREL(S) + MUZZLE ATTACHMENTS
 	local muzzles: { Attachment } = {}
 	local bY = 0.85
 
@@ -401,7 +444,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		end
 		weld(turretPivot, barrelPart)
 
-		-- Mondingsring (zoals jouw schets!)
 		local ringRad = rad * muzzleRingScale
 		local ring: Part
 		if isBox then
@@ -439,7 +481,6 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		addBarrel(0, 4.2, barrelRadius * 1.05, 0, false, palette.accent)
 	elseif tType == "Drill" then
 		addBarrel(0, 3.6, barrelRadius * 1.12, 0, false, palette.accent)
-		-- Extra boor-punt vooraan
 		local tip = makePart({
 			name = "DrillTip",
 			size = Vector3.new(1.5, barrelRadius * 1.5, barrelRadius * 1.5),
@@ -457,7 +498,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		addBarrel(0, 4.6, barrelRadius, 0, false, palette.primary)
 	end
 
-	-- Team glow strip aan achterkant turret voor snelle herkenbaarheid
+	-- Team glow strip on back of turret
 	local badge = makePart({
 		name = "TeamLight",
 		size = Vector3.new(1.8, 0.35, 0.3),
@@ -471,8 +512,11 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	return {
 		model = model,
 		chassis = chassis,
+		hullPivot = hullPivot,
+		hullMotor = hullMotor,
 		turretPivot = turretPivot,
 		turretMotor = turretMotor,
+		turretBaseY = turretBaseY,
 		seat = seat,
 		muzzles = muzzles,
 	}

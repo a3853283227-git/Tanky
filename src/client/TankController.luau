@@ -1,5 +1,5 @@
 --!strict
--- TankController.luau: Snappy camera-relative WASD controls for all 5 hulls, turret tracking, and optional recoil.
+-- TankController.luau: Snappy camera-relative WASD, fixed cylinder collision alignment, and 60 FPS client-rendered turrets & hulls.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -27,6 +27,9 @@ local lastJumpTime = 0
 local lastBounceTime = 0
 local externalImpulse = Vector3.zero
 
+-- Smooth client-side interpolation cache for remote tanks & bots
+local remoteYaws: { [Model]: { turret: number, hull: number } } = {}
+
 local function getMyTank(): Model?
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 	if not tanksFolder then
@@ -51,6 +54,11 @@ local function safeUnit(vec: Vector3, fallback: Vector3): Vector3
 	return fallback
 end
 
+local function lerpAngle(a: number, b: number, alpha: number): number
+	local diff = ((b - a + math.pi) % (math.pi * 2)) - math.pi
+	return a + diff * alpha
+end
+
 -- Rotate currentDir toward targetDir around axis (shortest arc, clamped to maxAngle)
 local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis: Vector3, maxAngle: number): Vector3
 	local c = safeUnit(projectOnPlane(currentDir, axis), targetDir)
@@ -65,6 +73,50 @@ local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis
 	local stepAngle = if signedAngle > 0 then maxAngle else -maxAngle
 	local rot = CFrame.fromAxisAngle(axis, stepAngle)
 	return safeUnit(rot:VectorToWorldSpace(c), t)
+end
+
+-- Smoothly render all other players' and bots' turrets & hulls on the client at 60 FPS
+local function renderRemoteTanks(dt: number, myTank: Model?)
+	local tanksFolder = workspace:FindFirstChild("TankyTanks")
+	if not tanksFolder then
+		return
+	end
+	local alpha = math.clamp(dt * 16, 0, 1)
+
+	for _, child in ipairs(tanksFolder:GetChildren()) do
+		if child:IsA("Model") and child ~= myTank and child.PrimaryPart then
+			local chassis = child.PrimaryPart
+			local targetTurret = (child:GetAttribute("TurretYaw") :: number?) or 0
+			local targetHull = (child:GetAttribute("HullYaw") :: number?) or 0
+
+			local state = remoteYaws[child]
+			if not state then
+				state = { turret = targetTurret, hull = targetHull }
+				remoteYaws[child] = state
+			else
+				state.turret = lerpAngle(state.turret, targetTurret, alpha)
+				state.hull = lerpAngle(state.hull, targetHull, alpha)
+			end
+
+			local turretMotor = chassis:FindFirstChild("TurretMotor") :: Motor6D?
+			if turretMotor then
+				local baseY = turretMotor.C0.Position.Y
+				turretMotor.C0 = CFrame.new(0, baseY, 0) * CFrame.Angles(0, state.turret, 0)
+			end
+
+			local hullMotor = chassis:FindFirstChild("HullMotor") :: Motor6D?
+			if hullMotor then
+				hullMotor.C0 = CFrame.Angles(0, state.hull, 0)
+			end
+		end
+	end
+
+	-- Cleanup stale cache entries
+	for model in pairs(remoteYaws) do
+		if not model.Parent then
+			remoteYaws[model] = nil
+		end
+	end
 end
 
 function TankController.SetLoadout(loadout: TankConfig.Loadout)
@@ -92,7 +144,6 @@ function TankController.Init()
 		if input.UserInputType == Enum.UserInputType.MouseButton1 and TankCamera.IsMouseLocked() then
 			isFiring = true
 		elseif input.KeyCode == Enum.KeyCode.Space then
-			-- Spring hull jump
 			local derived = TankConfig.ComputeDerived(currentLoadout)
 			if derived.hull.jumpPower > 0 and activeTank and activeTank.PrimaryPart then
 				local now = os.clock()
@@ -130,11 +181,15 @@ function TankController.Step(dt: number)
 		isOnWall = false
 		surfaceNormal = Vector3.new(0, 1, 0)
 		externalImpulse = Vector3.zero
-		if tank and tank.PrimaryPart then
-			hullForward = safeUnit(projectOnPlane(tank.PrimaryPart.CFrame.LookVector, Vector3.new(0, 1, 0)), Vector3.new(0, 0, -1))
-			TankCamera.SetYaw(math.atan2(-hullForward.X, -hullForward.Z))
+		if tank then
+			local initYaw = (tank:GetAttribute("HullYaw") :: number?) or 0
+			hullForward = CFrame.Angles(0, initYaw, 0).LookVector
+			TankCamera.SetYaw(initYaw)
 		end
 	end
+
+	-- Always render other players' & bots' turrets/hulls smoothly at 60 FPS
+	renderRemoteTanks(dt, activeTank)
 
 	TankCamera.Update(dt, activeTank)
 
@@ -145,6 +200,7 @@ function TankController.Step(dt: number)
 	local chassis = activeTank.PrimaryPart
 	local linVel = chassis:FindFirstChild("DriveVelocity") :: LinearVelocity?
 	local alignOri = chassis:FindFirstChild("HullAlign") :: AlignOrientation?
+	local hullMotor = chassis:FindFirstChild("HullMotor") :: Motor6D?
 	local turretMotor = chassis:FindFirstChild("TurretMotor") :: Motor6D?
 	if not linVel or not alignOri then
 		return
@@ -152,8 +208,10 @@ function TankController.Step(dt: number)
 
 	local derived = TankConfig.ComputeDerived(currentLoadout)
 	local hull = derived.hull
+	local speedMult = (ReplicatedStorage:GetAttribute("GlobalSpeedMult") :: number?) or 1.0
+	local effectiveSpeed = derived.moveSpeed * speedMult
 
-	-- Read direct 8-way WASD input (not car steering)
+	-- Read direct 8-way WASD input
 	local moveFwd = 0
 	local moveRight = 0
 	if not UserInputService:GetFocusedTextBox() then
@@ -173,12 +231,10 @@ function TankController.Step(dt: number)
 
 	local hasMoveInput = (moveFwd ~= 0 or moveRight ~= 0)
 
-	-- Compute camera-relative world wish vector on the ground first (used for wall probing too)
 	local camYaw = TankCamera.GetYaw()
 	local camCF = CFrame.Angles(0, camYaw, 0)
 	local groundWish = camCF.LookVector * moveFwd + camCF.RightVector * moveRight
 
-	-- Raycast params (ignore own tank, character, and projectiles)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local ignore: { Instance } = { activeTank }
@@ -216,7 +272,6 @@ function TankController.Step(dt: number)
 			targetNormal = downRay.Normal
 			clinging = targetNormal.Y < 0.72
 		else
-			-- Wall destroyed underneath: fall cleanly back upright
 			targetNormal = Vector3.new(0, 1, 0)
 			clinging = false
 		end
@@ -225,11 +280,10 @@ function TankController.Step(dt: number)
 	isOnWall = clinging
 	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(dt * 16, 0, 1)), Vector3.new(0, 1, 0))
 
-	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT & HULL ROTATION
+	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT & DECOUPLED HULL VISUAL ROTATION
 	local planeFwd: Vector3
 	local planeRight: Vector3
 	if isOnWall then
-		-- On vertical walls: W = up, S = down, A/D = camera left/right along the wall
 		planeFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 1, 0))
 		planeRight = safeUnit(projectOnPlane(camCF.RightVector, surfaceNormal), safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0)))
 	else
@@ -242,13 +296,11 @@ function TankController.Step(dt: number)
 
 	if wishVec.Magnitude > 0.01 then
 		local wishDir = wishVec.Unit
-		desiredVel = wishDir * derived.moveSpeed
+		desiredVel = wishDir * effectiveSpeed
 
 		if hull.canStrafe then
-			-- Hover hull glides instantly in any direction while keeping hull aligned to camera
 			hullForward = rotateTowardOnPlane(hullForward, planeFwd, surfaceNormal, 18 * dt)
 		else
-			-- Other hulls snap crisply toward movement direction so claws/bumpers lead the way
 			local snapTurnSpeed = 12 + derived.turnRate * 1.5
 			hullForward = rotateTowardOnPlane(hullForward, wishDir, surfaceNormal, snapTurnSpeed * dt)
 		end
@@ -257,24 +309,22 @@ function TankController.Step(dt: number)
 	end
 
 	-- Rubber hull wall bounce (with cooldown)
-	if hull.bounceFactor > 0 and desiredVel.Magnitude > 8 and (os.clock() - lastBounceTime) >= 0.25 then
+	if hull.bounceFactor > 0 and desiredVel.Magnitude > 6 and (os.clock() - lastBounceTime) >= 0.25 then
 		local hit = workspace:Raycast(curPos, desiredVel.Unit * 4.5, params)
 		if hit and hit.Normal.Y < 0.5 then
 			lastBounceTime = os.clock()
 			local reflected = desiredVel - 2 * desiredVel:Dot(hit.Normal) * hit.Normal
-			externalImpulse += reflected.Unit * (derived.moveSpeed * hull.bounceFactor)
+			externalImpulse += reflected.Unit * (effectiveSpeed * hull.bounceFactor)
 			TankCamera.AddShake(0.35)
 		end
 	end
 
-	-- Decay external impulses (knockback / non-basic recoil)
 	desiredVel += externalImpulse
 	externalImpulse *= math.max(0, 1 - dt * 7.5)
 	if externalImpulse.Magnitude < 0.2 then
 		externalImpulse = Vector3.zero
 	end
 
-	-- High force limits for crisp start/stop arcade feel
 	if isOnWall then
 		linVel.MaxAxesForce = Vector3.new(150000, 150000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 14
@@ -294,12 +344,24 @@ function TankController.Step(dt: number)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	-- Keep hull cleanly aligned to floor or wall surface
-	local rightAxis = safeUnit(hullForward:Cross(surfaceNormal), Vector3.new(1, 0, 0))
-	local orthoFwd = safeUnit(surfaceNormal:Cross(rightAxis), hullForward)
-	alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, rightAxis, surfaceNormal, -orthoFwd)
+	-- Keep fixed circular cylinder collider non-yaw-spinning (only tilts onto surfaceNormal for Wallclimber)
+	if surfaceNormal.Y > 0.99 then
+		alignOri.CFrame = CFrame.identity
+	else
+		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 0, -1))
+		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
+		local orthoFwd = safeUnit(surfaceNormal:Cross(baseRight), baseFwd)
+		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, baseRight, surfaceNormal, -orthoFwd)
+	end
 
-	-- 3. TURRET AIM TOWARD 3D CROSSHAIR
+	-- Rotate visual hull cleanly via HullMotor (does NOT affect collision cylinder!)
+	local localHullFwd = chassis.CFrame:VectorToObjectSpace(hullForward)
+	local hullYaw = math.atan2(-localHullFwd.X, -localHullFwd.Z)
+	if hullMotor then
+		hullMotor.C0 = CFrame.Angles(0, hullYaw, 0)
+	end
+
+	-- 3. 100% CLIENT-RENDERED TURRET AIM TOWARD 3D CROSSHAIR
 	if turretMotor then
 		local aimPos = TankCamera.GetAimPos()
 		local localAim = chassis.CFrame:PointToObjectSpace(aimPos)
@@ -310,7 +372,7 @@ function TankController.Step(dt: number)
 		local now = os.clock()
 		if now - lastAimSync >= 0.065 then
 			lastAimSync = now
-			Remotes.Get("UpdateAim"):FireServer(desiredYaw)
+			Remotes.Get("UpdateAim"):FireServer(desiredYaw, hullYaw)
 		end
 	end
 

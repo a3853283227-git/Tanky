@@ -1,5 +1,5 @@
 --!strict
--- BotManager.luau: Creator/Studio admin controls and simulation bots (Active AI or Target Dummy).
+-- BotManager.luau: Creator/Studio admin controls (bots, global speed, arena reset) and fair simulation bot AI.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -16,12 +16,16 @@ local BotManager = {}
 
 local MAX_BOTS = 12
 local botMode: string = "Active" -- "Active" | "Dummy"
+local globalSpeedMult = 1.0
 
 type BotBrain = {
 	strafeSign: number,
 	nextStrafeSwap: number,
 	wanderDir: Vector3,
 	nextWanderSwap: number,
+	laggedAimPos: Vector3?,
+	lastAttrSync: number,
+	hullYaw: number,
 }
 
 local brains: { [string]: BotBrain } = {}
@@ -45,6 +49,9 @@ local function getBrain(botId: string): BotBrain
 			nextStrafeSwap = os.clock() + 1.5 + math.random() * 2.0,
 			wanderDir = Vector3.new(math.cos(angle), 0, math.sin(angle)),
 			nextWanderSwap = os.clock() + 2.0 + math.random() * 2.0,
+			laggedAimPos = nil,
+			lastAttrSync = 0,
+			hullYaw = 0,
 		}
 		brains[botId] = b
 	end
@@ -66,6 +73,31 @@ local function findNearestEnemy(rec: TankManager.PlayerRecord, myPos: Vector3): 
 	return best, bestDist
 end
 
+local function hasLineOfSight(rec: TankManager.PlayerRecord, target: TankManager.PlayerRecord, fromPos: Vector3, toPos: Vector3): (boolean, boolean)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = {}
+	if rec.tank then
+		table.insert(exclude, rec.tank.model)
+	end
+	local projs = workspace:FindFirstChild("TankyProjectiles")
+	if projs then
+		table.insert(exclude, projs)
+	end
+	params.FilterDescendantsInstances = exclude
+
+	local hit = workspace:Raycast(fromPos, toPos - fromPos, params)
+	if not hit then
+		return true, false
+	end
+	local hitRec = TankManager.GetRecordFromPart(hit.Instance)
+	if hitRec == target then
+		return true, false
+	end
+	local blockedByDestructible = hit.Instance:GetAttribute("Destructible") == true
+	return false, blockedByDestructible
+end
+
 local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 	if not rec.alive or not rec.tank or not rec.botId then
 		return
@@ -74,14 +106,16 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 	local chassis = rec.tank.chassis
 	local linVel = chassis:FindFirstChild("DriveVelocity") :: LinearVelocity?
 	local alignOri = chassis:FindFirstChild("HullAlign") :: AlignOrientation?
-	local turretMotor = rec.tank.turretMotor
 	if not linVel or not alignOri then
 		return
 	end
 
+	-- Keep fixed circular cylinder collider strictly upright & non-spinning
+	alignOri.CFrame = CFrame.identity
+
 	-- Decay knockback impulse
 	local imp = rec.botImpulse
-	rec.botImpulse = imp * math.max(0, 1 - dt * 6.5)
+	rec.botImpulse = imp * math.max(0, 1 - dt * 7.5)
 	if rec.botImpulse.Magnitude < 0.2 then
 		rec.botImpulse = Vector3.zero
 	end
@@ -100,7 +134,15 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 	local moveDir = Vector3.zero
 
 	if target and target.tank then
-		local targetPos = target.tank.chassis.Position
+		local targetPos = target.tank.chassis.Position + Vector3.new(0, 1.5, 0)
+		-- Reaction lag: bot tracks slightly behind moving players so snappy strafing reliably dodges shots
+		if brain.laggedAimPos == nil then
+			brain.laggedAimPos = targetPos
+		else
+			brain.laggedAimPos = brain.laggedAimPos:Lerp(targetPos, math.clamp(dt * 3.0, 0, 1))
+		end
+
+		local aimPoint = brain.laggedAimPos :: Vector3
 		local flatDiff = Vector3.new(targetPos.X - myPos.X, 0, targetPos.Z - myPos.Z)
 		local flatDir = if flatDiff.Magnitude > 0.1 then flatDiff.Unit else Vector3.new(0, 0, -1)
 
@@ -118,18 +160,25 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 			moveDir = rightDir
 		end
 
-		-- Aim turret toward target
-		local localAim = chassis.CFrame:PointToObjectSpace(targetPos + Vector3.new(0, 1.5, 0))
-		local desiredYaw = math.atan2(-localAim.X, -localAim.Z)
-		local baseY = turretMotor.C0.Position.Y
-		turretMotor.C0 = CFrame.new(0, baseY, 0) * CFrame.Angles(0, desiredYaw, 0)
+		local localAim = chassis.CFrame:PointToObjectSpace(aimPoint)
+		rec.turretYaw = math.atan2(-localAim.X, -localAim.Z)
 
-		-- Fire with slight arcade spread so bots feel fun to dodge
-		if dist < 120 and (now - rec.lastFireTime) >= (derived.cooldown * 1.45) then
-			local spread = Vector3.new((math.random() - 0.5) * 4.5, 0.8, (math.random() - 0.5) * 4.5)
-			CombatManager.FireFromRecord(rec, targetPos + spread)
+		-- Calmer fire cadence + line-of-sight check + distance-scaled inaccuracy spread
+		if dist < 115 and (now - rec.lastFireTime) >= (derived.cooldown * 2.35) then
+			local eyeFrom = myPos + Vector3.new(0, 2.2, 0)
+			local canSee, blockedByWall = hasLineOfSight(rec, target, eyeFrom, targetPos)
+			if canSee or (blockedByWall and math.random() < 0.22) then
+				local spreadMag = 4.5 + dist * 0.09
+				local spread = Vector3.new(
+					(math.random() - 0.5) * 2 * spreadMag,
+					(math.random() - 0.5) * 2.2,
+					(math.random() - 0.5) * 2 * spreadMag
+				)
+				CombatManager.FireFromRecord(rec, aimPoint + spread)
+			end
 		end
 	else
+		brain.laggedAimPos = nil
 		if now >= brain.nextWanderSwap then
 			local angle = math.random() * math.pi * 2
 			brain.wanderDir = Vector3.new(math.cos(angle), 0, math.sin(angle))
@@ -158,25 +207,24 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 				brain.wanderDir = moveDir
 			end
 		end
+		brain.hullYaw = math.atan2(-moveDir.X, -moveDir.Z)
 	end
 
-	local desiredVel = moveDir * (derived.moveSpeed * 0.82) + imp
+	local desiredVel = moveDir * (derived.moveSpeed * globalSpeedMult * 0.85) + imp
 	linVel.MaxAxesForce = Vector3.new(120000, 0, 120000)
 	linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 
-	if moveDir.Magnitude > 0.05 then
-		local up = Vector3.new(0, 1, 0)
-		local rightAxis = moveDir:Cross(up)
-		if rightAxis.Magnitude > 0.01 then
-			rightAxis = rightAxis.Unit
-			local orthoFwd = up:Cross(rightAxis).Unit
-			alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, rightAxis, up, -orthoFwd)
-		end
+	-- Sync turret & hull yaw attributes cleanly for 60 FPS client interpolation
+	if now - brain.lastAttrSync >= 0.075 then
+		brain.lastAttrSync = now
+		rec.tank.model:SetAttribute("TurretYaw", rec.turretYaw)
+		rec.tank.model:SetAttribute("HullYaw", brain.hullYaw)
 	end
 end
 
 function BotManager.Init()
 	ReplicatedStorage:SetAttribute("BotAIMode", botMode)
+	ReplicatedStorage:SetAttribute("GlobalSpeedMult", globalSpeedMult)
 
 	Remotes.Get("AdminAction").OnServerEvent:Connect(function(player, action: any)
 		if not isAdmin(player) then
@@ -209,6 +257,15 @@ function BotManager.Init()
 			Remotes.Get("EffectFX"):FireAllClients({
 				kind = "ArenaReset",
 			})
+		elseif action == "SpeedUp" then
+			globalSpeedMult = math.clamp(math.round((globalSpeedMult + 0.25) * 100) / 100, 0.5, 3.0)
+			ReplicatedStorage:SetAttribute("GlobalSpeedMult", globalSpeedMult)
+		elseif action == "SpeedDown" then
+			globalSpeedMult = math.clamp(math.round((globalSpeedMult - 0.25) * 100) / 100, 0.5, 3.0)
+			ReplicatedStorage:SetAttribute("GlobalSpeedMult", globalSpeedMult)
+		elseif action == "SpeedReset" then
+			globalSpeedMult = 1.0
+			ReplicatedStorage:SetAttribute("GlobalSpeedMult", globalSpeedMult)
 		end
 	end)
 

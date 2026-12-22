@@ -41,12 +41,15 @@ local hpText: TextLabel
 local levelLbl: TextLabel
 local xpFill: Frame
 local crosshairFrame: Frame
+local reloadTrack: Frame
+local reloadFill: Frame
 local toastLbl: TextLabel
 local drawerFrame: Frame
 local pointsRemainingLbl: TextLabel
 local adminFrame: Frame? = nil
 local adminStatusLbl: TextLabel? = nil
 local adminModeBtn: TextButton? = nil
+local adminSpeedLbl: TextButton? = nil
 
 local shapeButtons: { [string]: TextButton } = {}
 local hullButtons: { [string]: TextButton } = {}
@@ -215,11 +218,24 @@ function LoadoutUI.UpdateHUD()
 	local secs = rem % 60
 	timerLbl.Text = string.format("%d:%02d", mins, secs)
 
+	-- Vertical reload bar beside crosshair (shows while reloading, hides once ready)
+	local prog = TankController.GetReloadProgress()
+	if prog < 0.995 then
+		reloadTrack.Visible = true
+		reloadFill.Size = UDim2.fromScale(1, prog)
+	else
+		reloadTrack.Visible = false
+	end
+
 	if adminStatusLbl and adminModeBtn then
 		local botCount = ReplicatedStorage:GetAttribute("BotCount") :: number? or 0
 		local mode = ReplicatedStorage:GetAttribute("BotAIMode") :: string? or "Active"
 		adminStatusLbl.Text = string.format("Bots: %d  |  Mode: %s", botCount, mode)
 		adminModeBtn.Text = if mode == "Active" then "Switch AI -> Dummy" else "Switch AI -> Active"
+	end
+	if adminSpeedLbl then
+		local mult = (ReplicatedStorage:GetAttribute("GlobalSpeedMult") :: number?) or 1.0
+		adminSpeedLbl.Text = string.format("Speed: %.2fx", mult)
 	end
 end
 
@@ -375,6 +391,28 @@ function LoadoutUI.Init()
 		f.BorderSizePixel = 0
 		f.Parent = crosshairFrame
 	end
+
+	-- Slim vertical reload bar right beside the crosshair
+	reloadTrack = Instance.new("Frame")
+	reloadTrack.Name = "CrosshairReload"
+	reloadTrack.Size = UDim2.fromOffset(3, 24)
+	reloadTrack.Position = UDim2.fromOffset(30, 0)
+	reloadTrack.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+	reloadTrack.BackgroundTransparency = 0.25
+	reloadTrack.BorderSizePixel = 0
+	reloadTrack.Visible = false
+	reloadTrack.Parent = crosshairFrame
+	makeCorner(reloadTrack, 2)
+
+	reloadFill = Instance.new("Frame")
+	reloadFill.Name = "ReloadFill"
+	reloadFill.AnchorPoint = Vector2.new(0, 1)
+	reloadFill.Position = UDim2.fromScale(0, 1)
+	reloadFill.Size = UDim2.fromScale(1, 0)
+	reloadFill.BackgroundColor3 = Color3.fromRGB(100, 224, 255)
+	reloadFill.BorderSizePixel = 0
+	reloadFill.Parent = reloadTrack
+	makeCorner(reloadFill, 2)
 
 	-- 5. TOAST BANNER
 	toastLbl = Instance.new("TextLabel")
@@ -639,7 +677,7 @@ function LoadoutUI.Init()
 
 		local panel = Instance.new("Frame")
 		panel.Name = "AdminPanel"
-		panel.Size = UDim2.fromOffset(250, 290)
+		panel.Size = UDim2.fromOffset(250, 332)
 		panel.Position = UDim2.new(1, -266, 0, 110)
 		panel.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
 		panel.BackgroundTransparency = 0.05
@@ -696,6 +734,58 @@ function LoadoutUI.Init()
 		adminModeBtn = addAdminBtn("Switch AI -> Dummy", 148, Color3.fromRGB(118, 86, 210), "ToggleBotMode")
 		addAdminBtn("Clear All Bots", 190, Color3.fromRGB(82, 92, 112), "ClearBots")
 		addAdminBtn("Reset Arena Walls", 232, Color3.fromRGB(48, 178, 124), "ResetWalls")
+
+		-- Global Speed controls for all players & bots
+		local speedRow = Instance.new("Frame")
+		speedRow.Size = UDim2.new(1, -24, 0, 34)
+		speedRow.Position = UDim2.fromOffset(12, 278)
+		speedRow.BackgroundTransparency = 1
+		speedRow.Parent = panel
+
+		local speedDown = Instance.new("TextButton")
+		speedDown.Size = UDim2.fromOffset(44, 34)
+		speedDown.BackgroundColor3 = Color3.fromRGB(64, 72, 90)
+		speedDown.Text = "-"
+		speedDown.TextColor3 = Color3.new(1, 1, 1)
+		speedDown.Font = Enum.Font.GothamBlack
+		speedDown.TextSize = 16
+		speedDown.BorderSizePixel = 0
+		speedDown.Parent = speedRow
+		makeCorner(speedDown, 7)
+		speedDown.MouseButton1Click:Connect(function()
+			Remotes.Get("AdminAction"):FireServer("SpeedDown")
+		end)
+
+		local speedMid = Instance.new("TextButton")
+		speedMid.Size = UDim2.new(1, -96, 1, 0)
+		speedMid.Position = UDim2.fromOffset(48, 0)
+		speedMid.BackgroundColor3 = Color3.fromRGB(36, 44, 60)
+		speedMid.Text = "Speed: 1.00x"
+		speedMid.TextColor3 = Color3.fromRGB(255, 224, 96)
+		speedMid.Font = Enum.Font.GothamBold
+		speedMid.TextSize = 13
+		speedMid.BorderSizePixel = 0
+		speedMid.Parent = speedRow
+		makeCorner(speedMid, 7)
+		speedMid.MouseButton1Click:Connect(function()
+			Remotes.Get("AdminAction"):FireServer("SpeedReset")
+		end)
+		adminSpeedLbl = speedMid
+
+		local speedUp = Instance.new("TextButton")
+		speedUp.Size = UDim2.fromOffset(44, 34)
+		speedUp.Position = UDim2.new(1, -44, 0, 0)
+		speedUp.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
+		speedUp.Text = "+"
+		speedUp.TextColor3 = Color3.new(1, 1, 1)
+		speedUp.Font = Enum.Font.GothamBlack
+		speedUp.TextSize = 16
+		speedUp.BorderSizePixel = 0
+		speedUp.Parent = speedRow
+		makeCorner(speedUp, 7)
+		speedUp.MouseButton1Click:Connect(function()
+			Remotes.Get("AdminAction"):FireServer("SpeedUp")
+		end)
 	end
 
 	-- Keybinds: B = Loadout drawer, J = Admin panel, Alt = unlock/lock mouse
