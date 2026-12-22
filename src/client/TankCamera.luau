@@ -16,7 +16,8 @@ local thirdPersonMouseLock = true
 local rmbHeld = false
 local shakeMag = 0
 local lastAimPos = Vector3.new(0, 4, -50)
-local lastCharAlpha = -1
+local lastFadeAlpha = -1
+local lastFadedTank: Model? = nil
 
 -- Matches Roblox's native CameraInput mouse scale (input.Delta is already scaled by UserGameSettings.MouseSensitivity)
 local YAW_SENSITIVITY = math.rad(0.5)
@@ -57,20 +58,30 @@ local function applyMouseBehavior()
 	end
 end
 
-local function setCharacterLocalTransparency(alpha: number)
-	if math.abs(alpha - lastCharAlpha) < 0.01 then
+local function applyPartsTransparency(root: Instance?, alpha: number)
+	if not root then
 		return
 	end
-	lastCharAlpha = alpha
-	local char = localPlayer.Character
-	if not char then
-		return
-	end
-	for _, desc in ipairs(char:GetDescendants()) do
+	for _, desc in ipairs(root:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.LocalTransparencyModifier = alpha
 		end
 	end
+end
+
+local function setOwnVisibility(tankModel: Model?, alpha: number)
+	if lastFadedTank and lastFadedTank ~= tankModel then
+		applyPartsTransparency(lastFadedTank, 0)
+		lastFadedTank = nil
+		lastFadeAlpha = -1
+	end
+	if math.abs(alpha - lastFadeAlpha) < 0.01 and lastFadedTank == tankModel then
+		return
+	end
+	lastFadeAlpha = alpha
+	lastFadedTank = tankModel
+	applyPartsTransparency(localPlayer.Character, alpha)
+	applyPartsTransparency(tankModel, alpha)
 end
 
 function TankCamera.Init()
@@ -158,7 +169,7 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	end
 
 	if not tankModel or not tankModel.PrimaryPart then
-		setCharacterLocalTransparency(0)
+		setOwnVisibility(nil, 0)
 		return
 	end
 
@@ -178,11 +189,11 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	local blendT = rawT * rawT * (3 - 2 * rawT)
 	local focusPos = eyePos:Lerp(thirdPersonFocus, blendT)
 
-	local charAlpha = if distance <= FIRST_PERSON_DIST
+	local fadeAlpha = if distance <= FIRST_PERSON_DIST
 		then 1
 		elseif distance < 2.8 then 1 - ((distance - FIRST_PERSON_DIST) / 1.2)
 		else 0
-	setCharacterLocalTransparency(charAlpha)
+	setOwnVisibility(tankModel, fadeAlpha)
 
 	local rotCF = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0)
 	local desiredOffset = rotCF:VectorToWorldSpace(Vector3.new(0, 0.8 * blendT, distance))
@@ -238,7 +249,7 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 	end
 
 	local aimHit = workspace:Raycast(aimOrigin, aimDir * 540, camParams)
-	if aimHit then
+	if aimHit and aimHit.Distance >= 2.0 then
 		lastAimPos = aimHit.Position
 	else
 		lastAimPos = aimOrigin + aimDir * 480

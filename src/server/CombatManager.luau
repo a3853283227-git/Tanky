@@ -121,14 +121,16 @@ local function explodeSplash(owner: TankManager.PlayerRecord, center: Vector3, r
 end
 
 -- True instant hitscan for direct cannons (Basic, Twin, Ricochet, Drill)
-local function fireHitscan(rec: TankManager.PlayerRecord, origin: Vector3, direction: Vector3, derived: any)
+-- Raycasts from rayOrigin (turret pivot, never past close targets/walls) while drawing tracer from visualOrigin (muzzle tip)
+local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, visualOrigin: Vector3, direction: Vector3, derived: any)
 	local palette = TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue
 	local tDef = derived.turret
 	local rad = derived.bulletRadius
 	local carveRadius = getCarveRadius(tDef, rad)
 	local tracerThickness = math.clamp(rad * 0.48, 0.28, 0.85)
 
-	local segStart = origin
+	local segStart = rayOrigin
+	local tracerStart = visualOrigin
 	local dir = direction.Unit
 	local bouncesLeft = tDef.bounces
 	local pierceLeft = tDef.pierceWalls
@@ -137,7 +139,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, origin: Vector3, direc
 	for _ = 1, (1 + tDef.bounces + tDef.pierceWalls + 1) do
 		local result = workspace:Raycast(segStart, dir * MAX_HITSCAN_RANGE, params)
 		if not result then
-			fireTracer(segStart, segStart + dir * 240, palette.shot, tracerThickness)
+			fireTracer(tracerStart, segStart + dir * 240, palette.shot, tracerThickness)
 			break
 		end
 
@@ -145,10 +147,18 @@ local function fireHitscan(rec: TankManager.PlayerRecord, origin: Vector3, direc
 		local hitPos = result.Position
 		local hitNormal = result.Normal
 
-		fireTracer(segStart, hitPos, palette.shot, tracerThickness)
+		-- Never hit own tank or own character even if a welded part slips through
+		local targetRec = TankManager.GetRecordFromPart(hitPart)
+		if targetRec == rec then
+			segStart = hitPos + dir * 1.5
+			continue
+		end
+
+		-- If hit is closer than the barrel tip, draw tracer from turret center so it never shoots backwards
+		local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
+		fireTracer(visualFrom, hitPos, palette.shot, tracerThickness)
 
 		-- Enemy tank hit
-		local targetRec = TankManager.GetRecordFromPart(hitPart)
 		if targetRec then
 			if targetRec.team ~= rec.team then
 				local kbDir = (dir + Vector3.new(0, 0.25, 0)).Unit
@@ -162,6 +172,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, origin: Vector3, direc
 			else
 				-- Pass cleanly past allied tank
 				segStart = hitPos + dir * 1.5
+				tracerStart = segStart
 				continue
 			end
 		end
@@ -181,6 +192,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, origin: Vector3, direc
 			end
 			dir = (dir - 2 * dir:Dot(hitNormal) * hitNormal).Unit
 			segStart = hitPos + hitNormal * 0.35
+			tracerStart = segStart
 			continue
 		end
 
@@ -189,6 +201,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, origin: Vector3, direc
 			if pierceLeft > 0 then
 				pierceLeft -= 1
 				segStart = hitPos + dir * 2.2
+				tracerStart = segStart
 				continue
 			end
 		else
@@ -271,22 +284,27 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 	local localAim = rec.tank.chassis.CFrame:PointToObjectSpace(aimPos)
 	rec.turretYaw = math.atan2(-localAim.X, -localAim.Z)
 
+	local turretCenter = (rec.tank.chassis.CFrame * CFrame.new(0, rec.tank.turretBaseY + 0.85, 0)).Position
+
 	for _, muzzle in ipairs(rec.tank.muzzles) do
 		local muzzleCF = computeServerMuzzleCFrame(rec, muzzle)
-		local origin = muzzleCF.Position
-		local diff = aimPos - origin
-		local dir = if diff.Magnitude > 1 then diff.Unit else muzzleCF.LookVector
+		local muzzlePos = muzzleCF.Position
+
+		-- Raycast direction from turret center toward aimPos so close walls/enemies never invert the shot behind the barrel
+		local centerDiff = aimPos - turretCenter
+		local dir = if centerDiff.Magnitude > 0.5 then centerDiff.Unit else muzzleCF.LookVector
 
 		Remotes.Get("EffectFX"):FireAllClients({
 			kind = "MuzzleFlash",
-			position = origin,
+			position = muzzlePos,
 			color = (TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue).shot,
 		})
 
 		if derived.turret.isHitscan then
-			fireHitscan(rec, origin, dir, derived)
+			fireHitscan(rec, turretCenter, muzzlePos, dir, derived)
 		else
-			spawnProjectile(rec, origin, dir, derived)
+			local projOrigin = if centerDiff.Magnitude < (muzzlePos - turretCenter).Magnitude then turretCenter + dir * 2.2 else muzzlePos
+			spawnProjectile(rec, projOrigin, dir, derived)
 		end
 	end
 end

@@ -3,9 +3,17 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.010"
+ChangelogConfig.CurrentVersion = "v0.011"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.011",
+		date = "22-12-2026",
+		notes = {
+			"Your own tank model now fades completely transparent in first-person view for an unobstructed sightline.",
+			"Fixed close-range shots so your own barrel can never block or invert your aim and bullets.",
+		},
+	},
 	{
 		version = "v0.010",
 		date = "22-12-2026",
