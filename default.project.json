@@ -1,5 +1,9 @@
 {
   "name": "Tanky",
+  "servePort": 34887,
+  "servePlaceIds": [
+    71885404285700
+  ],
   "tree": {
     "$className": "DataModel",
     "ReplicatedStorage": {
