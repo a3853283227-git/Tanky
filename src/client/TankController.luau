@@ -250,9 +250,16 @@ function TankController.Step(dt: number)
 	local curUp = chassis.CFrame.UpVector
 	local curPos = chassis.Position
 
-	-- 1. SURFACE / WALLCLIMBER / WALL-HOVER DETECTION
+	-- 1. SURFACE / RAMP / WALLCLIMBER / WALL-HOVER DETECTION
 	local targetNormal = Vector3.new(0, 1, 0)
 	local clinging = false
+	local onRamp = false
+
+	local downRay = workspace:Raycast(curPos, -curUp * 4.8, params)
+	if downRay and downRay.Normal.Y >= 0.72 then
+		targetNormal = downRay.Normal
+		onRamp = (downRay.Normal.Y < 0.995)
+	end
 
 	if hull.canWallClimb or hull.canWallHover then
 		local probeDir = if hasMoveInput then safeUnit(groundWish, hullForward) else hullForward
@@ -263,17 +270,20 @@ function TankController.Step(dt: number)
 		end
 
 		local frontRay = workspace:Raycast(curPos, probeDir * 5.2, params)
-		local downRay = workspace:Raycast(curPos, -curUp * 4.8, params)
 
-		if frontRay and hasMoveInput then
+		-- Only enter wall-cling mode on steep vertical walls (Normal.Y < 0.72), never on walkable ramps
+		if frontRay and frontRay.Normal.Y < 0.72 and hasMoveInput then
 			targetNormal = frontRay.Normal
-			clinging = targetNormal.Y < 0.72
-		elseif downRay then
+			clinging = true
+			onRamp = false
+		elseif downRay and downRay.Normal.Y < 0.72 then
 			targetNormal = downRay.Normal
-			clinging = targetNormal.Y < 0.72
-		else
+			clinging = true
+			onRamp = false
+		elseif not downRay then
 			targetNormal = Vector3.new(0, 1, 0)
 			clinging = false
+			onRamp = false
 		end
 	end
 
@@ -325,9 +335,15 @@ function TankController.Step(dt: number)
 		externalImpulse = Vector3.zero
 	end
 
+	local justJumped = (os.clock() - lastJumpTime) < 0.35
+
 	if isOnWall then
 		linVel.MaxAxesForce = Vector3.new(150000, 150000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 14
+	elseif onRamp and not justJumped then
+		-- Hug ramp slope smoothly up and down without snagging or launching off edges
+		linVel.MaxAxesForce = Vector3.new(150000, 95000, 150000)
+		linVel.VectorVelocity = desiredVel - surfaceNormal * 6
 	elseif hull.canWallHover then
 		local ground = workspace:Raycast(curPos, Vector3.new(0, -6, 0), params)
 		local hoverY = 0
@@ -344,9 +360,15 @@ function TankController.Step(dt: number)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	-- Keep fixed circular cylinder collider non-yaw-spinning (only tilts onto surfaceNormal for Wallclimber)
-	if surfaceNormal.Y > 0.99 then
+	-- Keep fixed circular cylinder collider non-yaw-spinning (smoothly tilts onto ramps & vertical walls)
+	if surfaceNormal.Y > 0.995 then
 		alignOri.CFrame = CFrame.identity
+	elseif surfaceNormal.Y >= 0.72 then
+		-- Walkable ramp: project world -Z onto slope so zero yaw twist happens across floor <-> ramp <-> plateau
+		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 0, -1), surfaceNormal), Vector3.new(0, 0, -1))
+		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
+		local orthoFwd = safeUnit(surfaceNormal:Cross(baseRight), baseFwd)
+		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, baseRight, surfaceNormal, -orthoFwd)
 	else
 		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 0, -1))
 		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))

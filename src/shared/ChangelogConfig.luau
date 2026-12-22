@@ -3,9 +3,17 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.009"
+ChangelogConfig.CurrentVersion = "v0.010"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.010",
+		date = "22-12-2026",
+		notes = {
+			"Doubled the arena size (360x360) with a central +12 plateau, east/west +8 flank terraces, and wide ramps.",
+			"Added smooth ramp-slope physics for all tanks and bots plus extended weapon range across the larger arena.",
+		},
+	},
 	{
 		version = "v0.009",
 		date = "22-12-2026",

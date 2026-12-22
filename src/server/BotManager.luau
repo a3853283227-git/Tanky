@@ -164,7 +164,7 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 		rec.turretYaw = math.atan2(-localAim.X, -localAim.Z)
 
 		-- Calmer fire cadence + line-of-sight check + distance-scaled inaccuracy spread
-		if dist < 115 and (now - rec.lastFireTime) >= (derived.cooldown * 2.35) then
+		if dist < 185 and (now - rec.lastFireTime) >= (derived.cooldown * 2.35) then
 			local eyeFrom = myPos + Vector3.new(0, 2.2, 0)
 			local canSee, blockedByWall = hasLineOfSight(rec, target, eyeFrom, targetPos)
 			if canSee or (blockedByWall and math.random() < 0.22) then
@@ -187,19 +187,19 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 		moveDir = brain.wanderDir
 	end
 
-	-- Simple wall obstacle steering
-	if moveDir.Magnitude > 0.05 then
-		local params = RaycastParams.new()
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		local exclude: { Instance } = { rec.tank.model }
-		local projs = workspace:FindFirstChild("TankyProjectiles")
-		if projs then
-			table.insert(exclude, projs)
-		end
-		params.FilterDescendantsInstances = exclude
+	-- Simple wall obstacle steering + ramp slope detection
+	local navParams = RaycastParams.new()
+	navParams.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { rec.tank.model }
+	local projs = workspace:FindFirstChild("TankyProjectiles")
+	if projs then
+		table.insert(exclude, projs)
+	end
+	navParams.FilterDescendantsInstances = exclude
 
-		local hit = workspace:Raycast(myPos + Vector3.new(0, 1.0, 0), moveDir * 9, params)
-		if hit then
+	if moveDir.Magnitude > 0.05 then
+		local hit = workspace:Raycast(myPos + Vector3.new(0, 1.0, 0), moveDir * 9, navParams)
+		if hit and hit.Normal.Y < 0.72 then
 			local normalFlat = Vector3.new(hit.Normal.X, 0, hit.Normal.Z)
 			if normalFlat.Magnitude > 0.1 then
 				local tangent = Vector3.new(-normalFlat.Z, 0, normalFlat.X).Unit * brain.strafeSign
@@ -210,9 +210,30 @@ local function stepBot(rec: TankManager.PlayerRecord, dt: number, now: number)
 		brain.hullYaw = math.atan2(-moveDir.X, -moveDir.Z)
 	end
 
-	local desiredVel = moveDir * (derived.moveSpeed * globalSpeedMult * 0.85) + imp
-	linVel.MaxAxesForce = Vector3.new(120000, 0, 120000)
-	linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
+	-- Drive smoothly up and down ramps
+	local downHit = workspace:Raycast(myPos, Vector3.new(0, -4.5, 0), navParams)
+	local botNormal = if downHit and downHit.Normal.Y >= 0.72 then downHit.Normal else Vector3.new(0, 1, 0)
+	local botOnRamp = botNormal.Y < 0.995
+
+	if botOnRamp then
+		local slopeFwd = Vector3.new(0, 0, -1) - botNormal * Vector3.new(0, 0, -1):Dot(botNormal)
+		slopeFwd = if slopeFwd.Magnitude > 0.01 then slopeFwd.Unit else Vector3.new(0, 0, -1)
+		local slopeRight = slopeFwd:Cross(botNormal).Unit
+		local orthoFwd = botNormal:Cross(slopeRight).Unit
+		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, slopeRight, botNormal, -orthoFwd)
+
+		local slopeMove = moveDir - botNormal * moveDir:Dot(botNormal)
+		if slopeMove.Magnitude > 0.01 then
+			slopeMove = slopeMove.Unit * (derived.moveSpeed * globalSpeedMult * 0.85)
+		end
+		local desiredVel = slopeMove + imp - botNormal * 5
+		linVel.MaxAxesForce = Vector3.new(120000, 80000, 120000)
+		linVel.VectorVelocity = desiredVel
+	else
+		local desiredVel = moveDir * (derived.moveSpeed * globalSpeedMult * 0.85) + imp
+		linVel.MaxAxesForce = Vector3.new(120000, 0, 120000)
+		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
+	end
 
 	-- Sync turret & hull yaw attributes cleanly for 60 FPS client interpolation
 	if now - brain.lastAttrSync >= 0.075 then

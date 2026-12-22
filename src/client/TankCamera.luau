@@ -237,11 +237,11 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 		aimDir = ray.Direction
 	end
 
-	local aimHit = workspace:Raycast(aimOrigin, aimDir * 360, camParams)
+	local aimHit = workspace:Raycast(aimOrigin, aimDir * 540, camParams)
 	if aimHit then
 		lastAimPos = aimHit.Position
 	else
-		lastAimPos = aimOrigin + aimDir * 300
+		lastAimPos = aimOrigin + aimDir * 480
 	end
 end
 

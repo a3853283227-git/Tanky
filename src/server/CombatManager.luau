@@ -34,7 +34,7 @@ local CombatManager = {}
 local projectilesFolder: Folder
 local activeProjectiles: { ActiveProjectile } = {}
 
-local MAX_HITSCAN_RANGE = 360
+local MAX_HITSCAN_RANGE = 540
 
 local function fireTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thickness: number)
 	if (toPos - fromPos).Magnitude < 0.8 then

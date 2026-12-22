@@ -23,7 +23,7 @@ TankConfig.STAT_BUDGET = 15
 TankConfig.STAT_MIN = 0
 TankConfig.STAT_MAX = 5
 TankConfig.ARENA_RESET_SECONDS = 300 -- 5-minute map reset in TvT
-TankConfig.ARENA_SIZE = 180
+TankConfig.ARENA_SIZE = 360
 TankConfig.BLOCK_SIZE = 6
 TankConfig.UNLOCK_ALL_FOR_PLAYTEST = true -- Set to false to enforce level unlocks
 
