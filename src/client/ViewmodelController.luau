@@ -64,43 +64,43 @@ type WeaponOffsets = {
 
 local WEAPON_OFFSETS: { [string]: WeaponOffsets } = {
 	AssaultRifle = {
-		hip = CFrame.new(0.85, -0.78, -1.65),
-		ads = CFrame.new(0.0, -0.44, -1.25),
+		hip = CFrame.new(0.76, -0.72, -1.95),
+		ads = CFrame.new(0.0, -0.44, -1.35),
 		recoilZ = 0.22,
 		recoilPitch = 0.08,
 		adsFov = 54,
 	},
 	SMG = {
-		hip = CFrame.new(0.8, -0.76, -1.5),
-		ads = CFrame.new(0.0, -0.42, -1.18),
+		hip = CFrame.new(0.72, -0.7, -1.78),
+		ads = CFrame.new(0.0, -0.42, -1.25),
 		recoilZ = 0.16,
 		recoilPitch = 0.06,
 		adsFov = 58,
 	},
 	Shotgun = {
-		hip = CFrame.new(0.88, -0.82, -1.65),
-		ads = CFrame.new(0.0, -0.46, -1.32),
+		hip = CFrame.new(0.78, -0.76, -1.95),
+		ads = CFrame.new(0.0, -0.46, -1.42),
 		recoilZ = 0.48,
 		recoilPitch = 0.24,
 		adsFov = 58,
 	},
 	PiercingDMR = {
-		hip = CFrame.new(0.88, -0.8, -1.75),
-		ads = CFrame.new(0.0, -0.49, -1.15),
+		hip = CFrame.new(0.78, -0.74, -2.05),
+		ads = CFrame.new(0.0, -0.49, -1.25),
 		recoilZ = 0.36,
 		recoilPitch = 0.16,
 		adsFov = 42,
 	},
 	GrenadeLauncher = {
-		hip = CFrame.new(0.92, -0.86, -1.6),
-		ads = CFrame.new(0.0, -0.52, -1.25),
+		hip = CFrame.new(0.82, -0.8, -1.9),
+		ads = CFrame.new(0.0, -0.52, -1.35),
 		recoilZ = 0.52,
 		recoilPitch = 0.28,
 		adsFov = 56,
 	},
 	GigaSniper = {
-		hip = CFrame.new(0.95, -0.86, -1.9),
-		ads = CFrame.new(0.0, -0.68, -1.15),
+		hip = CFrame.new(0.86, -0.8, -2.15),
+		ads = CFrame.new(0.0, -0.68, -1.25),
 		recoilZ = 1.2,
 		recoilPitch = 0.55,
 		adsFov = 36,
@@ -122,6 +122,7 @@ local function makeVMPart(name: string, size: Vector3, offset: CFrame, color: Co
 	p.CanQuery = false
 	p.CanTouch = false
 	p.CastShadow = false
+	p.CollisionGroup = "AvatarNoCollide"
 	p.Parent = parent
 	p:SetAttribute("RelCF", offset)
 	return p
@@ -141,11 +142,26 @@ local function destroyViewmodel()
 	end
 end
 
+-- Computes exact R6 arm CFrame & length from shoulderPos (+Y sleeve end) to handPos (-Y hand end)
+local function computeR6ArmTransform(shoulderPos: Vector3, handPos: Vector3): (CFrame, number)
+	local diff = handPos - shoulderPos
+	local len = math.max(0.4, diff.Magnitude)
+	local dir = diff.Unit
+	local upAxis = -dir -- R6 +Y points toward shoulder, -Y points toward hand!
+	local ref = Vector3.new(0, 1, 0)
+	if math.abs(upAxis:Dot(ref)) > 0.95 then
+		ref = Vector3.new(0, 0, 1)
+	end
+	local rightAxis = ref:Cross(upAxis).Unit
+	local backAxis = rightAxis:Cross(upAxis).Unit
+	local mid = (shoulderPos + handPos) * 0.5
+	return CFrame.fromMatrix(mid, rightAxis, upAxis, backAxis), len
+end
+
 -- Builds real Roblox R6 arms inside the viewmodel model using the player's actual Shirt & BodyColors
 local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 	local char = localPlayer.Character
 
-	-- R6 Humanoid enables Roblox's authentic Shirt sleeve & BodyColors rendering on "Left Arm" & "Right Arm"
 	local hum = Instance.new("Humanoid")
 	hum.Name = "VMHumanoid"
 	hum.RigType = Enum.HumanoidRigType.R6
@@ -164,9 +180,10 @@ local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 	torso.CanQuery = false
 	torso.CanTouch = false
 	torso.CastShadow = false
-	torso.CFrame = root.CFrame * CFrame.new(0, -1.6, 1.5)
+	torso.CollisionGroup = "AvatarNoCollide"
+	torso.CFrame = root.CFrame * CFrame.new(0, -1.8, 1.8)
 	torso.Parent = m
-	torso:SetAttribute("RelCF", CFrame.new(0, -1.6, 1.5))
+	torso:SetAttribute("RelCF", CFrame.new(0, -1.8, 1.8))
 
 	local leftColor = Color3.fromRGB(224, 192, 162)
 	local rightColor = Color3.fromRGB(224, 192, 162)
@@ -196,15 +213,22 @@ local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 		end
 	end
 
-	-- Classic R6 arm orientation: +Y is shoulder (back toward camera), -Y is hand (forward gripping weapon)
-	-- So CFrame.Angles(rad(90), 0, 0) points hand straight forward (-Z) and sleeve back (+Z)!
-	local rightArmOff = CFrame.new(0.32, -0.46, 0.78) * CFrame.Angles(math.rad(82), math.rad(-14), math.rad(8))
-	makeVMPart("Right Arm", Vector3.new(0.62, 1.85, 0.62), rightArmOff, rightColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
+	-- Exact hand targets on each weapon's pistol grip & under-barrel handguard
+	local rightHandPos = Vector3.new(0.14, -0.28, 0.12)
+	local rightShoulderPos = Vector3.new(0.76, -0.78, 1.38)
+	local rightCF, rightLen = computeR6ArmTransform(rightShoulderPos, rightHandPos)
+	makeVMPart("Right Arm", Vector3.new(0.38, rightLen, 0.38), rightCF, rightColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
 
-	local leftZ = if weaponId == "SMG" then 0.25 elseif weaponId == "GigaSniper" then -0.35 elseif weaponId == "Shotgun" then -0.25 else -0.1
-	local leftArmOff = CFrame.new(-0.46, -0.42, leftZ) * CFrame.Angles(math.rad(84), math.rad(34), math.rad(-12))
-	leftArmBaseOffset = leftArmOff
-	leftArmPart = makeVMPart("Left Arm", Vector3.new(0.62, 1.85, 0.62), leftArmOff, leftColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
+	local leftHandZ = if weaponId == "SMG"
+		then -0.62
+		elseif weaponId == "Shotgun" then -1.25
+		elseif weaponId == "GigaSniper" then -1.38
+		else -1.12
+	local leftHandPos = Vector3.new(-0.06, -0.28, leftHandZ)
+	local leftShoulderPos = Vector3.new(-1.32, -0.94, 0.72)
+	local leftCF, leftLen = computeR6ArmTransform(leftShoulderPos, leftHandPos)
+	leftArmBaseOffset = leftCF
+	leftArmPart = makeVMPart("Left Arm", Vector3.new(0.38, leftLen, 0.38), leftCF, leftColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
 end
 
 local function buildViewmodel(weaponId: string, teamName: string)
@@ -229,6 +253,7 @@ local function buildViewmodel(weaponId: string, teamName: string)
 	root.CanQuery = false
 	root.CanTouch = false
 	root.CastShadow = false
+	root.CollisionGroup = "AvatarNoCollide"
 	root.CFrame = CFrame.new(0, -100, 0)
 	root.Parent = m
 	m.PrimaryPart = root

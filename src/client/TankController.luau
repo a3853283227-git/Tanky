@@ -545,7 +545,7 @@ function TankController.Step(dt: number)
 	local curUp = chassis.CFrame.UpVector
 	local curPos = chassis.Position
 
-	-- 1. SURFACE / RAMP / WALLCLIMBER DETECTION
+	-- 1. SURFACE / RAMP (with front-edge lookahead so wedges climb silky-smooth) / WALLCLIMBER DETECTION
 	local targetNormal = Vector3.new(0, 1, 0)
 	local clinging = false
 	local onRamp = false
@@ -555,6 +555,17 @@ function TankController.Step(dt: number)
 	if downRay and downRay.Normal.Y >= 0.72 then
 		targetNormal = downRay.Normal
 		onRamp = (downRay.Normal.Y < 0.995)
+	end
+
+	-- Look slightly ahead in movement direction so ramp slope kicks in BEFORE the front rim touches a wedge toe
+	if not onRamp and hasMoveInput and isGrounded then
+		local aheadDir = safeUnit(Vector3.new(groundWish.X, 0, groundWish.Z), hullForward)
+		local aheadOrigin = curPos + aheadDir * 1.45 + Vector3.new(0, 1.0, 0)
+		local aheadRay = workspace:Raycast(aheadOrigin, Vector3.new(0, -4.5, 0), params)
+		if aheadRay and aheadRay.Normal.Y >= 0.72 and aheadRay.Normal.Y < 0.995 then
+			targetNormal = aheadRay.Normal
+			onRamp = true
+		end
 	end
 
 	if hull.canWallClimb or hull.canWallHover then

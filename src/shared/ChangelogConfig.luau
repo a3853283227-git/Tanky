@@ -3,9 +3,17 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.017"
+ChangelogConfig.CurrentVersion = "v0.018"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.018",
+		date = "22-12-2026",
+		notes = {
+			"Fixed first-person camera shaking and physics wobble by anchoring the camera to the stable chassis root and replacing the rolling ball collider with a zero-friction cylinder + ramp lookahead.",
+			"Re-aligned both real Roblox R6 viewmodel arms directly from shoulders to pistol grip and handguard.",
+		},
+	},
 	{
 		version = "v0.017",
 		date = "22-12-2026",

@@ -184,20 +184,20 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	model.PrimaryPart = chassis
 
 	if mode == "Character" then
-		-- Smooth spherical floor collider for Character Mode: glides effortlessly up every wedge/ramp with zero edge snag, and NO tank hitbox!
+		-- Rock-steady zero-friction narrow upright cylinder for Character Mode (zero ball-roll wobble, zero wedge snag with lookahead ramp lift, NO tank hitbox)
 		local collider = makePart({
 			name = "CollisionCylinder",
-			size = Vector3.new(2.2, 2.2, 2.2),
-			cframe = rootCF,
+			size = Vector3.new(chassisHeight, 2.6, 2.6),
+			cframe = rootCF * CFrame.Angles(0, 0, math.rad(90)),
 			color = palette.secondary,
-			shape = Enum.PartType.Ball,
+			shape = Enum.PartType.Cylinder,
 			canCollide = true,
 			massless = true,
 			transparency = 1,
 			parent = model,
 		})
 		collider.CanQuery = false
-		collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.05, 0.0, 1, 1)
+		collider.CustomPhysicalProperties = PhysicalProperties.new(1.0, 0.0, 0.0, 100, 100)
 		weld(chassis, collider)
 	else
 		local collider = makePart({

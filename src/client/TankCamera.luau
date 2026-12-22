@@ -219,10 +219,10 @@ function TankCamera.Update(dt: number, tankModel: Model?)
 
 	local chassis = tankModel.PrimaryPart
 
-	local head = localPlayer.Character and localPlayer.Character:FindFirstChild("Head")
-	local eyePos = (if head and head:IsA("BasePart")
-		then head.Position + Vector3.new(0, 0.35, 0)
-		else chassis.Position + Vector3.new(0, 4.6, 0)) + Vector3.new(0, slideDipOffset, 0)
+	-- Anchor eyePos strictly to Chassis (NEVER the animated bobbing Head bone!) for silky-smooth jitter-free first-person
+	local isChar = tankModel:GetAttribute("EntityMode") == "Character"
+	local eyeHeight = if isChar then 3.85 else 4.6
+	local eyePos = chassis.Position + Vector3.new(0, eyeHeight + slideDipOffset, 0)
 	local thirdPersonFocus = chassis.Position + Vector3.new(0, 7.2 + slideDipOffset * 0.85, 0)
 
 	local rawT = math.clamp(distance / 8, 0, 1)

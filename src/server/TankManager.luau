@@ -1,6 +1,7 @@
 --!strict
 -- TankManager.luau: Manages teams, player & bot loadouts, 3D tank spawns (avatar out of hatch), HP, XP, and score.
 
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -283,11 +284,12 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 	rec.tank = built
 	rec.turretYaw = (built.model:GetAttribute("TurretYaw") :: number?) or 0
 
-	-- Keep avatar weightless & non-colliding so movement & ramps feel crisp
+	-- Keep avatar weightless & in AvatarNoCollide group so Roblox Humanoid NEVER re-enables LowerTorso/UpperTorso floor/wall collision!
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.Massless = true
 			desc.CanCollide = false
+			desc.CollisionGroup = "AvatarNoCollide"
 		end
 	end
 
@@ -623,6 +625,12 @@ function TankManager.TriggerGigaLaunch(rec: PlayerRecord, backDir: Vector3)
 end
 
 function TankManager.Init()
+	pcall(function()
+		PhysicsService:RegisterCollisionGroup("AvatarNoCollide")
+	end)
+	PhysicsService:CollisionGroupSetCollidable("AvatarNoCollide", "Default", false)
+	PhysicsService:CollisionGroupSetCollidable("AvatarNoCollide", "AvatarNoCollide", false)
+
 	tanksFolder = Instance.new("Folder")
 	tanksFolder.Name = "TankyTanks"
 	tanksFolder.Parent = workspace
