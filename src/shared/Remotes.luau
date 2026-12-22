@@ -9,6 +9,7 @@ local REMOTE_NAMES = {
 	"Fire",
 	"UpdateAim",
 	"UpdateLoadout",
+	"MeleeAction",
 	"EffectFX",
 	"PlayerState",
 	"AdminAction",

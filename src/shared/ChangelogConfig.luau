@@ -3,9 +3,19 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.018"
+ChangelogConfig.CurrentVersion = "v0.019"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.019",
+		date = "23-12-2026",
+		notes = {
+			"Switched fully to a First-Person Only shooter and removed tanks from gameplay and loadout.",
+			"You can now see your own torso and legs when looking down in first-person, with strafe/slide/wallrun camera tilt and FOV boosts.",
+			"Added 4 skill-based Aim Styles in [B] Loadout: Center, Right-Offset (+25% DMG), Sweep (+40% DMG), and Focus (+35% DMG when steady).",
+			"Added Wallrun + Wall-Jump along vertical arena walls and Air-Slam Melee ([F]) to teleport straight down from mid-air for shockwave AoE damage.",
+		},
+	},
 	{
 		version = "v0.018",
 		date = "22-12-2026",

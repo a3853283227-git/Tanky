@@ -1,5 +1,5 @@
 --!strict
--- CombatManager.luau: Hitscan rifles, multi-pellet shotgun, piercing DMR, grenade launcher, and all-piercing one-shot Giga Sniper.
+-- CombatManager.luau: Hitscan rifles, Aim Style damage/spread modifiers, Giga Sniper, Grenade Launcher, and Air-Slam / Ground Melee.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -139,7 +139,6 @@ local function fireGigaSniper(rec: TankManager.PlayerRecord, rayOrigin: Vector3,
 	local dir = direction.Unit
 	local endPos = rayOrigin + dir * MAX_HITSCAN_RANGE
 
-	-- 1. Carve straight through EVERY destructible wall along the entire 540-stud line
 	local arena = workspace:FindFirstChild("TankyArena")
 	if arena then
 		local wallFolders: { Instance } = {}
@@ -175,7 +174,6 @@ local function fireGigaSniper(rec: TankManager.PlayerRecord, rayOrigin: Vector3,
 		end
 	end
 
-	-- 2. One-shot EVERY enemy tank/character along the entire ray (even straight through solid cover & plateaus!)
 	for _, targetRec in ipairs(TankManager.GetAllRecords()) do
 		if targetRec ~= rec and targetRec.alive and targetRec.tank and targetRec.team ~= rec.team then
 			local targetCenter = targetRec.tank.chassis.Position + Vector3.new(0, 2.0, 0)
@@ -191,7 +189,6 @@ local function fireGigaSniper(rec: TankManager.PlayerRecord, rayOrigin: Vector3,
 		end
 	end
 
-	-- 3. Dramatic anti-materiel vapor shockwave beam across the entire map
 	Remotes.Get("EffectFX"):FireAllClients({
 		kind = "GigaBeam",
 		fromPos = visualOrigin,
@@ -199,12 +196,11 @@ local function fireGigaSniper(rec: TankManager.PlayerRecord, rayOrigin: Vector3,
 		shooterUserId = rec.player and rec.player.UserId or nil,
 	})
 
-	-- 4. Launch shooter sky-high backwards right off the map to guaranteed death
 	TankManager.TriggerGigaLaunch(rec, -dir)
 end
 
 -- Standard hitscan for Assault Rifle, SMG, Shotgun pellets, and Piercing DMR
-local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, visualOrigin: Vector3, direction: Vector3, derived: any)
+local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, visualOrigin: Vector3, direction: Vector3, derived: any, finalDamage: number)
 	local palette = TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue
 	local tDef = derived.turret
 	local rad = derived.bulletRadius
@@ -220,7 +216,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 	local worldParams = makeExcludeParams(rec)
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 
-	local function spherecastEnemyTank(origin: Vector3, unitDir: Vector3, maxDist: number): (RaycastResult?, TankManager.PlayerRecord?)
+	local function spherecastEnemy(origin: Vector3, unitDir: Vector3, maxDist: number): (RaycastResult?, TankManager.PlayerRecord?)
 		if not tanksFolder or maxDist <= 0.2 then
 			return nil, nil
 		end
@@ -257,14 +253,14 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 		local worldHit = workspace:Raycast(segStart, dir * MAX_HITSCAN_RANGE, worldParams)
 		local checkDist = if worldHit then worldHit.Distance else MAX_HITSCAN_RANGE
 
-		local enemyHit, enemyRec = spherecastEnemyTank(segStart, dir, checkDist)
+		local enemyHit, enemyRec = spherecastEnemy(segStart, dir, checkDist)
 		if enemyHit and enemyRec then
 			local hitPos = enemyHit.Position
 			local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
 			fireTracer(visualFrom, hitPos, palette.shot, tracerThickness, shooterUid)
 
 			local kbDir = (dir + Vector3.new(0, 0.2, 0)).Unit
-			TankManager.DamageTank(enemyRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
+			TankManager.DamageTank(enemyRec, finalDamage, rec, hitPos, kbDir * derived.knockback)
 			Remotes.Get("EffectFX"):FireAllClients({
 				kind = "Impact",
 				position = hitPos,
@@ -291,7 +287,7 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 				local visualFrom = if (hitPos - rayOrigin).Magnitude < (visualOrigin - rayOrigin).Magnitude then segStart else tracerStart
 				fireTracer(visualFrom, hitPos, palette.shot, tracerThickness, shooterUid)
 				local kbDir = (dir + Vector3.new(0, 0.2, 0)).Unit
-				TankManager.DamageTank(hitRec, derived.damage, rec, hitPos, kbDir * derived.knockback)
+				TankManager.DamageTank(hitRec, finalDamage, rec, hitPos, kbDir * derived.knockback)
 				Remotes.Get("EffectFX"):FireAllClients({
 					kind = "Impact",
 					position = hitPos,
@@ -326,11 +322,9 @@ local function fireHitscan(rec: TankManager.PlayerRecord, rayOrigin: Vector3, vi
 	end
 end
 
--- Fast lobbed grenade for Grenade Launcher
-local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, direction: Vector3, derived: any)
+local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, direction: Vector3, derived: any, finalDamage: number)
 	local tDef = derived.turret
 	local rad = math.clamp(derived.bulletRadius * 0.55, 0.35, 0.8)
-
 	local vel = (direction.Unit + Vector3.new(0, 0.38, 0)).Unit * tDef.speed
 
 	local p = Instance.new("Part")
@@ -353,7 +347,7 @@ local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, d
 		velocity = vel,
 		radius = rad,
 		carveRadius = getCarveRadius(tDef, rad),
-		damage = derived.damage,
+		damage = finalDamage,
 		knockback = derived.knockback,
 		gravity = tDef.gravity,
 		splashRadius = tDef.splashRadius,
@@ -361,7 +355,13 @@ local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, d
 	})
 end
 
-function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vector3, clientRayOrigin: Vector3?, clientRayDir: Vector3?)
+function CombatManager.FireFromRecord(
+	rec: TankManager.PlayerRecord,
+	aimPos: Vector3,
+	clientRayOrigin: Vector3?,
+	clientRayDir: Vector3?,
+	clientFocusAlpha: number?
+)
 	if not rec.alive or not rec.tank then
 		return
 	end
@@ -374,6 +374,7 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 
 	local derived = TankConfig.ComputeDerived(rec.loadout)
 	local tDef = derived.turret
+	local styleDef = derived.aimStyle
 	local now = os.clock()
 	if now - rec.lastFireTime < derived.cooldown * 0.88 then
 		return
@@ -386,7 +387,27 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 	local chassisPos = rec.tank.chassis.Position
 	local turretCenter = (rec.tank.chassis.CFrame * CFrame.new(0, rec.tank.turretBaseY + 0.55, 0)).Position
 
-	-- Use validated crosshair ray from camera when provided so shots travel straight to exact crosshair center (only real blocks in front of crosshair can stop them!)
+	-- Compute Aim Style damage bonus & Focus spread
+	local styleDamageMult = styleDef.damageMult or 1.0
+	local extraSpreadDeg = 0
+	if styleDef.id == "Focus" then
+		local v = rec.tank.chassis.AssemblyLinearVelocity
+		local horizSpeed = Vector3.new(v.X, 0, v.Z).Magnitude
+		local isAirborne = math.abs(v.Y) > 4.0
+		local focusAlpha = if typeof(clientFocusAlpha) == "number" then math.clamp(clientFocusAlpha, 0, 1) else 0
+		if isAirborne then
+			focusAlpha = 0
+		elseif horizSpeed > 10 then
+			focusAlpha = math.min(focusAlpha, 0.2)
+		elseif horizSpeed > 6.5 then
+			focusAlpha = math.min(focusAlpha, 0.55)
+		end
+		styleDamageMult = 1.0 + (styleDef.damageMult - 1.0) * focusAlpha
+		extraSpreadDeg = (1.0 - focusAlpha) * (styleDef.maxMoveSpreadDeg or 6.5)
+	end
+
+	local finalDamage = if tDef.oneShot then 9999 else derived.damage * styleDamageMult
+
 	local useCrosshairRay = typeof(clientRayOrigin) == "Vector3"
 		and typeof(clientRayDir) == "Vector3"
 		and clientRayDir.Magnitude > 0.1
@@ -415,17 +436,126 @@ function CombatManager.FireFromRecord(rec: TankManager.PlayerRecord, aimPos: Vec
 		})
 
 		if tDef.pierceAll then
-			fireGigaSniper(rec, rayOrigin, muzzlePos, baseDir, derived)
+			local shotDir = if extraSpreadDeg > 0.05 then applySpread(baseDir, extraSpreadDeg) else baseDir
+			fireGigaSniper(rec, rayOrigin, muzzlePos, shotDir, derived)
 		elseif tDef.isHitscan then
 			local pellets = tDef.pellets or 1
-			local spreadDeg = tDef.spreadDeg or 0
+			local spreadDeg = (tDef.spreadDeg or 0) + extraSpreadDeg
 			for _ = 1, pellets do
 				local shotDir = applySpread(baseDir, spreadDeg)
-				fireHitscan(rec, rayOrigin, muzzlePos, shotDir, derived)
+				fireHitscan(rec, rayOrigin, muzzlePos, shotDir, derived, finalDamage)
 			end
 		else
-			local projOrigin = if (aimPos - turretCenter).Magnitude < (muzzlePos - turretCenter).Magnitude then turretCenter + baseDir * 2.2 else muzzlePos
-			spawnProjectile(rec, projOrigin, baseDir, derived)
+			local shotDir = if extraSpreadDeg > 0.05 then applySpread(baseDir, extraSpreadDeg) else baseDir
+			local projOrigin = if (aimPos - turretCenter).Magnitude < (muzzlePos - turretCenter).Magnitude then turretCenter + shotDir * 2.2 else muzzlePos
+			spawnProjectile(rec, projOrigin, shotDir, derived, finalDamage)
+		end
+	end
+end
+
+-- Air-Slam (instant aerial teleport drop) & Ground Melee Strike
+local function handleMeleeAction(player: Player, mode: any, arg1: any, arg2: any, arg3: any)
+	local rec = TankManager.GetRecord(player)
+	if not rec or not rec.alive or not rec.tank then
+		return
+	end
+	if rec.tank.model:GetAttribute("GigaLaunched") == true then
+		return
+	end
+	if typeof(mode) ~= "string" then
+		return
+	end
+
+	local now = os.clock()
+	local palette = TankConfig.TEAM_COLORS[rec.team] or TankConfig.TEAM_COLORS.Blue
+	local chassis = rec.tank.chassis
+
+	if mode == "AirSlam" then
+		if now - rec.lastAirSlamTime < 2.75 then
+			return
+		end
+		if typeof(arg1) ~= "Vector3" or typeof(arg2) ~= "Vector3" or typeof(arg3) ~= "number" then
+			return
+		end
+		local airOrigin: Vector3 = arg1
+		local landPos: Vector3 = arg2
+		local dropHeight = math.clamp(arg3, 6, 65)
+
+		-- Sanity check proximity to player's live/just-teleported chassis
+		local horizDiff = Vector3.new(landPos.X - chassis.Position.X, 0, landPos.Z - chassis.Position.Z).Magnitude
+		if horizDiff > 18 or (airOrigin - landPos).Magnitude > 145 then
+			return
+		end
+
+		rec.lastAirSlamTime = now
+		rec.lastMeleeTime = now
+
+		local slamRadius = 15
+		local slamDamage = math.clamp(55 + dropHeight * 2.2, 55, 130)
+
+		-- Carve nearby destructible wall blocks on impact
+		ArenaManager.CarveImpact(landPos + Vector3.new(0, 1.5, 0), 6.5, nil, Vector3.new(0, -1, 0))
+
+		-- Damage & launch every enemy in the slam radius
+		for _, targetRec in ipairs(TankManager.GetAllRecords()) do
+			if targetRec ~= rec and targetRec.alive and targetRec.tank and targetRec.team ~= rec.team then
+				local targetPos = targetRec.tank.chassis.Position
+				local diff = targetPos - landPos
+				local dist = diff.Magnitude
+				if dist <= slamRadius + 2.5 then
+					local falloff = math.clamp(1 - (dist / (slamRadius + 2.5)) * 0.45, 0.45, 1.0)
+					local flatOut = Vector3.new(diff.X, 0, diff.Z)
+					local pushDir = if flatOut.Magnitude > 0.1 then (flatOut.Unit + Vector3.new(0, 0.65, 0)).Unit else Vector3.new(0, 1, 0)
+					TankManager.DamageTank(
+						targetRec,
+						slamDamage * falloff,
+						rec,
+						targetPos,
+						pushDir * (54 * falloff)
+					)
+				end
+			end
+		end
+
+		Remotes.Get("EffectFX"):FireAllClients({
+			kind = "AirSlam",
+			position = landPos,
+			airOrigin = airOrigin,
+			radius = slamRadius,
+			color = palette.primary,
+		})
+	elseif mode == "Strike" then
+		if now - rec.lastMeleeTime < 0.55 then
+			return
+		end
+		rec.lastMeleeTime = now
+
+		local lookDir = if typeof(arg3) == "Vector3" and arg3.Magnitude > 0.1 then arg3.Unit else CFrame.Angles(0, rec.turretYaw, 0).LookVector
+		local myPos = chassis.Position + Vector3.new(0, 1.5, 0)
+
+		for _, targetRec in ipairs(TankManager.GetAllRecords()) do
+			if targetRec ~= rec and targetRec.alive and targetRec.tank and targetRec.team ~= rec.team then
+				local targetPos = targetRec.tank.chassis.Position + Vector3.new(0, 1.5, 0)
+				local diff = targetPos - myPos
+				local dist = diff.Magnitude
+				if dist <= 8.5 then
+					local dirTo = if dist > 0.05 then diff.Unit else lookDir
+					if dist <= 4.0 or dirTo:Dot(lookDir) >= 0.25 then
+						TankManager.DamageTank(
+							targetRec,
+							48,
+							rec,
+							targetPos,
+							(dirTo + Vector3.new(0, 0.28, 0)).Unit * 34
+						)
+						Remotes.Get("EffectFX"):FireAllClients({
+							kind = "Impact",
+							position = targetPos,
+							color = palette.shot,
+						})
+					end
+				end
+			end
 		end
 	end
 end
@@ -435,13 +565,15 @@ function CombatManager.Init()
 	projectilesFolder.Name = "TankyProjectiles"
 	projectilesFolder.Parent = workspace
 
-	Remotes.Get("Fire").OnServerEvent:Connect(function(player, aimPos, clientOrigin, clientDir)
+	Remotes.Get("Fire").OnServerEvent:Connect(function(player, aimPos, clientOrigin, clientDir, clientFocusAlpha)
 		local rec = TankManager.GetRecord(player)
 		if not rec then
 			return
 		end
-		CombatManager.FireFromRecord(rec, aimPos, clientOrigin, clientDir)
+		CombatManager.FireFromRecord(rec, aimPos, clientOrigin, clientDir, clientFocusAlpha)
 	end)
+
+	Remotes.Get("MeleeAction").OnServerEvent:Connect(handleMeleeAction)
 
 	RunService.Heartbeat:Connect(function(dt)
 		for i = #activeProjectiles, 1, -1 do

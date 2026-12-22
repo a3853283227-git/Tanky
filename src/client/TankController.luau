@@ -1,5 +1,5 @@
 --!strict
--- TankController.luau: Snappy camera-relative WASD, upright ramp walking, standard R15 animations, R6-arm first-person viewmodel, Giga Sniper launch, and exact crosshair firing.
+-- TankController.luau: Pure First-Person Shooter movement (WASD, ramps, Slide, Wallrun + Wall-Jump, Air-Slam Teleport Melee), standard R15 animations, 4 Aim Styles, and zero-desync client Beam firing.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,6 +12,17 @@ local Remotes = require(Shared.Remotes)
 local TankCamera = require(script.Parent.TankCamera)
 local ViewmodelController = require(script.Parent.ViewmodelController)
 
+export type AimUIState = {
+	style: string,
+	nx: number,
+	ny: number,
+	focusAlpha: number,
+	airSlamReady: boolean,
+	airSlamProgress: number,
+	isAirborneHigh: boolean,
+	wallrunSide: number,
+}
+
 local TankController = {}
 
 local localPlayer = Players.LocalPlayer
@@ -20,13 +31,10 @@ local activeTank: Model? = nil
 
 local hullForward = Vector3.new(0, 0, -1)
 local surfaceNormal = Vector3.new(0, 1, 0)
-local isOnWall = false
 local isFiring = false
 local lastFireTime = 0
 local lastAimSync = 0
 local lastJumpTime = 0
-local airJumpsLeft = 0
-local lastBounceTime = 0
 local externalImpulse = Vector3.zero
 local gigaLaunched = false
 
@@ -35,12 +43,30 @@ local slideTimeLeft = 0
 local slideCooldownEnd = 0
 local slideDir = Vector3.new(0, 0, -1)
 
+-- Wallrun state (standard for everyone!)
+local wallrunSide = 0 -- -1 = wall on left, +1 = wall on right, 0 = none
+local wallrunNormal = Vector3.new(1, 0, 0)
+local wallrunPart: Instance? = nil
+local wallrunTimeLeft = 0
+local lastWallPart: Instance? = nil
+local lastWallCooldownEnd = 0
+
+-- Air-Slam & Ground Melee state ([F])
+local airSlamCooldownEnd = 0
+local groundMeleeCooldownEnd = 0
+local isAirborneHigh = false
+
+-- Live Aim Style state
+local focusAlpha = 1.0
+local crosshairNormX = 0.5
+local crosshairNormY = 0.5
+
 -- Client-side zero-desync Beam tracer callbacks injected from Main.client.luau
 local localBeamFn: ((Vector3, Vector3, Color3, number, number?) -> ())? = nil
 local localGigaBeamFn: ((Vector3, Vector3) -> ())? = nil
 local localFlashFn: ((Vector3, number, number, Color3, number) -> ())? = nil
 
--- Standard Roblox R15 animation tracks loaded from the character's built-in Animate script (zero asset uploads)
+-- Standard Roblox R15 animation tracks loaded from the character's built-in Animate script
 local animBoundChar: Model? = nil
 local animTracks: {
 	idle: AnimationTrack?,
@@ -96,6 +122,27 @@ local function rotateTowardOnPlane(currentDir: Vector3, targetDir: Vector3, axis
 	return safeUnit(rot:VectorToWorldSpace(c), t)
 end
 
+local function buildWorldRaycastParams(): RaycastParams
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = {}
+	if activeTank then
+		table.insert(ignore, activeTank)
+	end
+	if localPlayer.Character then
+		table.insert(ignore, localPlayer.Character)
+	end
+	local projs = workspace:FindFirstChild("TankyProjectiles")
+	if projs then
+		table.insert(ignore, projs)
+	end
+	if workspace.CurrentCamera then
+		table.insert(ignore, workspace.CurrentCamera)
+	end
+	params.FilterDescendantsInstances = ignore
+	return params
+end
+
 local function findAnimIn(parent: Instance?, folderName: string): Animation?
 	if not parent then
 		return nil
@@ -128,7 +175,6 @@ local function ensureStandardAnimations(char: Model)
 		animator.Parent = hum
 	end
 
-	-- Read standard Roblox R15 animations from the character's built-in Animate script
 	local animateScript = char:FindFirstChild("Animate")
 	if animateScript and animateScript:IsA("LocalScript") then
 		animateScript.Disabled = true
@@ -156,15 +202,6 @@ local function ensureStandardAnimations(char: Model)
 		or loadOrFallback("walk", "rbxassetid://507777826", true, Enum.AnimationPriority.Movement)
 	animTracks.jump = loadOrFallback("jump", "rbxassetid://507765000", false, Enum.AnimationPriority.Action)
 	animTracks.fall = loadOrFallback("fall", "rbxassetid://507767968", true, Enum.AnimationPriority.Movement)
-end
-
-local function stopAllStandardAnims()
-	for _, track in pairs(animTracks) do
-		if track and track.IsPlaying then
-			track:Stop(0.1)
-		end
-	end
-	currentAnimState = ""
 end
 
 local function stepStandardR15Animations(horizSpeed: number, isGrounded: boolean, vertVel: number)
@@ -203,7 +240,7 @@ local function stepStandardR15Animations(horizSpeed: number, isGrounded: boolean
 	end
 end
 
-local function renderRemoteTanks(dt: number, myTank: Model?)
+local function renderRemoteFighters(dt: number, myTank: Model?)
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 	if not tanksFolder then
 		return
@@ -268,6 +305,21 @@ function TankController.GetReloadProgress(): number
 	return math.clamp((os.clock() - lastFireTime) / math.max(0.05, derived.cooldown), 0, 1)
 end
 
+function TankController.GetAimUIState(): AimUIState
+	local now = os.clock()
+	local slamRem = math.max(0, airSlamCooldownEnd - now)
+	return {
+		style = currentLoadout.aimStyle,
+		nx = crosshairNormX,
+		ny = crosshairNormY,
+		focusAlpha = focusAlpha,
+		airSlamReady = slamRem <= 0,
+		airSlamProgress = math.clamp(1 - slamRem / 3.0, 0, 1),
+		isAirborneHigh = isAirborneHigh,
+		wallrunSide = wallrunSide,
+	}
+end
+
 function TankController.ApplyExternalImpulse(impulse: Vector3)
 	externalImpulse += impulse
 end
@@ -277,7 +329,8 @@ function TankController.TriggerGigaLaunch(launchVel: Vector3)
 		return
 	end
 	gigaLaunched = true
-	isOnWall = false
+	wallrunSide = 0
+	wallrunTimeLeft = 0
 
 	local chassis = activeTank.PrimaryPart
 	local linVel = chassis:FindFirstChild("DriveVelocity") :: LinearVelocity?
@@ -299,7 +352,7 @@ function TankController.TriggerGigaLaunch(launchVel: Vector3)
 	TankCamera.AddShake(1.5)
 end
 
-local function tryJump(isPressEvent: boolean)
+local function tryJump()
 	if gigaLaunched or not activeTank or not activeTank.PrimaryPart then
 		return
 	end
@@ -307,78 +360,49 @@ local function tryJump(isPressEvent: boolean)
 		return
 	end
 
-	local chassis = activeTank.PrimaryPart
-	local derived = TankConfig.ComputeDerived(currentLoadout)
-	local isCharacterMode = activeTank:GetAttribute("EntityMode") == "Character"
 	local now = os.clock()
+	if now - lastJumpTime < 0.22 then
+		return
+	end
 
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local ignore: { Instance } = { activeTank }
-	if localPlayer.Character then
-		table.insert(ignore, localPlayer.Character)
-	end
-	local projs = workspace:FindFirstChild("TankyProjectiles")
-	if projs then
-		table.insert(ignore, projs)
-	end
-	if workspace.CurrentCamera then
-		table.insert(ignore, workspace.CurrentCamera)
-	end
-	params.FilterDescendantsInstances = ignore
-
+	local chassis = activeTank.PrimaryPart
+	local params = buildWorldRaycastParams()
 	local groundHit = workspace:Raycast(chassis.Position, Vector3.new(0, -2.9, 0), params)
 
-	if isCharacterMode then
-		if now - lastJumpTime < 0.22 then
-			return
+	if groundHit then
+		-- Slide-jump cancel: carry forward slide momentum into the jump!
+		if slideTimeLeft > 0 then
+			externalImpulse += slideDir * 14
+			slideTimeLeft = 0
 		end
-		local jumpVel = if derived.hull.jumpPower > 0 then 68 else 54
+		lastJumpTime = now
+		wallrunSide = 0
+		wallrunTimeLeft = 0
+		chassis.AssemblyLinearVelocity = Vector3.new(
+			chassis.AssemblyLinearVelocity.X,
+			55,
+			chassis.AssemblyLinearVelocity.Z
+		)
+	elseif wallrunSide ~= 0 then
+		-- Crisp Wall-Jump launching diagonally away from the wall + forward so you can chain wall-to-wall!
+		local camCF = CFrame.Angles(0, TankCamera.GetYaw(), 0)
+		local tangent = safeUnit(projectOnPlane(camCF.LookVector, wallrunNormal), camCF.LookVector)
+		local kickNormal = wallrunNormal
 
-		if groundHit then
-			-- Slide-jump cancel: carry forward slide momentum into the jump!
-			if slideTimeLeft > 0 then
-				externalImpulse += slideDir * 14
-				slideTimeLeft = 0
-			end
-			lastJumpTime = now
-			airJumpsLeft = if derived.hull.jumpPower > 0 then 1 else 0
-			chassis.AssemblyLinearVelocity = Vector3.new(
-				chassis.AssemblyLinearVelocity.X,
-				jumpVel,
-				chassis.AssemblyLinearVelocity.Z
-			)
-		elseif isOnWall then
-			local wallNormal = surfaceNormal
-			lastJumpTime = now
-			isOnWall = false
-			surfaceNormal = Vector3.new(0, 1, 0)
-			externalImpulse += wallNormal * 24
-			chassis.AssemblyLinearVelocity = Vector3.new(
-				chassis.AssemblyLinearVelocity.X,
-				jumpVel * 0.92,
-				chassis.AssemblyLinearVelocity.Z
-			)
-		elseif isPressEvent and airJumpsLeft > 0 then
-			lastJumpTime = now
-			airJumpsLeft -= 1
-			chassis.AssemblyLinearVelocity = Vector3.new(
-				chassis.AssemblyLinearVelocity.X,
-				jumpVel * 0.95,
-				chassis.AssemblyLinearVelocity.Z
-			)
-			TankCamera.AddShake(0.14)
-		end
-	else
-		if derived.hull.jumpPower > 0 and (now - lastJumpTime) >= 1.25 and groundHit then
-			lastJumpTime = now
-			chassis.AssemblyLinearVelocity = Vector3.new(
-				chassis.AssemblyLinearVelocity.X,
-				derived.hull.jumpPower,
-				chassis.AssemblyLinearVelocity.Z
-			)
-			TankCamera.AddShake(0.2)
-		end
+		lastJumpTime = now
+		lastWallPart = wallrunPart
+		lastWallCooldownEnd = now + 0.42
+		wallrunSide = 0
+		wallrunPart = nil
+		wallrunTimeLeft = 0
+
+		externalImpulse += kickNormal * 34 + tangent * 12
+		chassis.AssemblyLinearVelocity = Vector3.new(
+			chassis.AssemblyLinearVelocity.X,
+			52,
+			chassis.AssemblyLinearVelocity.Z
+		)
+		TankCamera.AddShake(0.16)
 	end
 end
 
@@ -395,23 +419,12 @@ local function tryStartSlide()
 	end
 
 	local chassis = activeTank.PrimaryPart
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local ignore: { Instance } = { activeTank }
-	if localPlayer.Character then
-		table.insert(ignore, localPlayer.Character)
-	end
-	if workspace.CurrentCamera then
-		table.insert(ignore, workspace.CurrentCamera)
-	end
-	params.FilterDescendantsInstances = ignore
-
+	local params = buildWorldRaycastParams()
 	local groundHit = workspace:Raycast(chassis.Position, Vector3.new(0, -3.2, 0), params)
 	if not groundHit then
 		return
 	end
 
-	-- Slide in current WASD direction (or forward along camera if standing still)
 	local moveFwd = (if UserInputService:IsKeyDown(Enum.KeyCode.W) then 1 else 0) - (if UserInputService:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
 	local moveRight = (if UserInputService:IsKeyDown(Enum.KeyCode.D) then 1 else 0) - (if UserInputService:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
 	local camCF = CFrame.Angles(0, TankCamera.GetYaw(), 0)
@@ -426,6 +439,49 @@ local function tryStartSlide()
 	slideCooldownEnd = now + 0.92
 end
 
+-- [F] Melee: In mid-air (>= 6 studs high) = instant teleport Air-Slam to ground; on ground = fast melee strike
+local function tryMeleeOrAirSlam()
+	if gigaLaunched or not activeTank or not activeTank.PrimaryPart then
+		return
+	end
+	if UserInputService:GetFocusedTextBox() or not TankCamera.IsGameplayActive() then
+		return
+	end
+
+	local now = os.clock()
+	local chassis = activeTank.PrimaryPart
+	local curPos = chassis.Position
+	local params = buildWorldRaycastParams()
+	local downHit = workspace:Raycast(curPos, Vector3.new(0, -140, 0), params)
+
+	if downHit and downHit.Distance >= 6.0 and now >= airSlamCooldownEnd then
+		-- INSTANT TELEPORT AIR-SLAM!
+		local landPos = downHit.Position
+		local dropHeight = downHit.Distance
+
+		wallrunSide = 0
+		wallrunTimeLeft = 0
+		slideTimeLeft = 0
+		airSlamCooldownEnd = now + 3.0
+		groundMeleeCooldownEnd = now + 0.55
+
+		chassis.CFrame = CFrame.new(landPos + Vector3.new(0, 1.15, 0))
+		chassis.AssemblyLinearVelocity = Vector3.zero
+		externalImpulse = Vector3.zero
+
+		Remotes.Get("MeleeAction"):FireServer("AirSlam", curPos, landPos, dropHeight)
+		ViewmodelController.NotifyMelee(true)
+		TankCamera.TriggerSlamDip()
+		TankCamera.AddShake(0.65)
+	elseif now >= groundMeleeCooldownEnd then
+		groundMeleeCooldownEnd = now + 0.65
+		local aimOrigin, aimDir = TankCamera.GetAimRay()
+		Remotes.Get("MeleeAction"):FireServer("Strike", curPos, aimOrigin, aimDir)
+		ViewmodelController.NotifyMelee(false)
+		TankCamera.AddShake(0.14)
+	end
+end
+
 function TankController.Init()
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
@@ -434,9 +490,11 @@ function TankController.Init()
 		if input.UserInputType == Enum.UserInputType.MouseButton1 and TankCamera.IsGameplayActive() then
 			isFiring = true
 		elseif input.KeyCode == Enum.KeyCode.Space then
-			tryJump(true)
+			tryJump()
 		elseif input.KeyCode == Enum.KeyCode.C or input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.LeftShift then
 			tryStartSlide()
+		elseif input.KeyCode == Enum.KeyCode.F then
+			tryMeleeOrAirSlam()
 		end
 	end)
 
@@ -451,11 +509,14 @@ function TankController.Step(dt: number)
 	local tank = getMyTank()
 	if tank ~= activeTank then
 		activeTank = tank
-		isOnWall = false
+		wallrunSide = 0
+		wallrunPart = nil
+		wallrunTimeLeft = 0
 		gigaLaunched = false
 		slideTimeLeft = 0
 		surfaceNormal = Vector3.new(0, 1, 0)
 		externalImpulse = Vector3.zero
+		focusAlpha = 1.0
 		if tank then
 			local initYaw = (tank:GetAttribute("HullYaw") :: number?) or 0
 			hullForward = CFrame.Angles(0, initYaw, 0).LookVector
@@ -463,30 +524,53 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	renderRemoteTanks(dt, activeTank)
+	renderRemoteFighters(dt, activeTank)
+
+	local now = os.clock()
+	local safeDt = math.min(dt, 0.05)
 
 	local isSliding = slideTimeLeft > 0
 	if isSliding then
-		slideTimeLeft = math.max(0, slideTimeLeft - dt)
+		slideTimeLeft = math.max(0, slideTimeLeft - safeDt)
 		if slideTimeLeft <= 0 then
 			isSliding = false
 		end
 	end
 
+	-- Update live Aim Style crosshair coordinates BEFORE camera computes the aim ray
+	local styleDef = TankConfig.AIM_STYLES[currentLoadout.aimStyle] or TankConfig.AIM_STYLES.Center
+	if styleDef.id == "RightOffset" then
+		crosshairNormX = styleDef.offsetX or 0.68
+		crosshairNormY = 0.50
+	elseif styleDef.id == "Sweep" then
+		local amp = styleDef.sweepAmplitude or 0.20
+		local spd = styleDef.sweepSpeed or 2.15
+		crosshairNormX = 0.50 + math.sin(now * spd) * amp
+		crosshairNormY = 0.50
+	else
+		crosshairNormX = 0.50
+		crosshairNormY = 0.50
+	end
+	TankCamera.SetCrosshairNorm(crosshairNormX, crosshairNormY)
+
+	local isADS = TankCamera.IsAimingDownSights() and activeTank ~= nil and not gigaLaunched
 	TankCamera.SetSliding(isSliding)
-	local isADS = TankCamera.IsAimingDownSights() and activeTank ~= nil and activeTank:GetAttribute("EntityMode") == "Character" and not gigaLaunched
-	TankCamera.SetTargetFOV(ViewmodelController.GetTargetADSFov(currentLoadout.turret, isADS))
+	TankCamera.SetTargetFOV(ViewmodelController.GetTargetFOV(currentLoadout.turret, isADS, isSliding, wallrunSide ~= 0))
 	TankCamera.Update(dt, activeTank)
 
 	local mdx, mdy = TankCamera.ConsumeMouseDelta()
 
 	if not activeTank or not activeTank.PrimaryPart then
-		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, true, 0, false, false)
+		isAirborneHigh = false
+		TankCamera.SetRollTarget(0)
+		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, true, 0, false, false, 0)
 		return
 	end
 
 	if gigaLaunched or activeTank:GetAttribute("GigaLaunched") == true then
-		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, false, 0, false, false)
+		isAirborneHigh = false
+		TankCamera.SetRollTarget(0)
+		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, false, 0, false, false, 0)
 		return
 	end
 
@@ -500,7 +584,6 @@ function TankController.Step(dt: number)
 	end
 
 	local derived = TankConfig.ComputeDerived(currentLoadout)
-	local hull = derived.hull
 	local speedMult = (ReplicatedStorage:GetAttribute("GlobalSpeedMult") :: number?) or 1.0
 	local effectiveSpeed = derived.moveSpeed * speedMult
 
@@ -522,42 +605,25 @@ function TankController.Step(dt: number)
 	end
 
 	local hasMoveInput = (moveFwd ~= 0 or moveRight ~= 0)
-
 	local camYaw = TankCamera.GetYaw()
 	local camCF = CFrame.Angles(0, camYaw, 0)
 	local groundWish = camCF.LookVector * moveFwd + camCF.RightVector * moveRight
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local ignore: { Instance } = { activeTank }
-	if localPlayer.Character then
-		table.insert(ignore, localPlayer.Character)
-	end
-	local projs = workspace:FindFirstChild("TankyProjectiles")
-	if projs then
-		table.insert(ignore, projs)
-	end
-	if workspace.CurrentCamera then
-		table.insert(ignore, workspace.CurrentCamera)
-	end
-	params.FilterDescendantsInstances = ignore
-
-	local curUp = chassis.CFrame.UpVector
+	local params = buildWorldRaycastParams()
 	local curPos = chassis.Position
 
-	-- 1. SURFACE / RAMP (with front-edge lookahead so wedges climb silky-smooth) / WALLCLIMBER DETECTION
+	-- 1. GROUND & RAMP LOOKAHEAD DETECTION
 	local targetNormal = Vector3.new(0, 1, 0)
-	local clinging = false
 	local onRamp = false
 
-	local downRay = workspace:Raycast(curPos, -curUp * 4.8, params)
+	local downRay = workspace:Raycast(curPos, Vector3.new(0, -140, 0), params)
 	local isGrounded = (downRay ~= nil and downRay.Distance <= 2.9)
-	if downRay and downRay.Normal.Y >= 0.72 then
+	isAirborneHigh = (not isGrounded) and (downRay ~= nil and downRay.Distance >= 6.0)
+
+	if isGrounded and downRay and downRay.Normal.Y >= 0.72 then
 		targetNormal = downRay.Normal
 		onRamp = (downRay.Normal.Y < 0.995)
 	end
 
-	-- Look slightly ahead in movement direction so ramp slope kicks in BEFORE the front rim touches a wedge toe
 	if not onRamp and hasMoveInput and isGrounded then
 		local aheadDir = safeUnit(Vector3.new(groundWish.X, 0, groundWish.Z), hullForward)
 		local aheadOrigin = curPos + aheadDir * 1.45 + Vector3.new(0, 1.0, 0)
@@ -568,124 +634,132 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	if hull.canWallClimb or hull.canWallHover then
-		local probeDir = if hasMoveInput then safeUnit(groundWish, hullForward) else hullForward
-		if isOnWall and hasMoveInput then
-			local wallUp = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 1, 0))
-			local wallRight = safeUnit(projectOnPlane(camCF.RightVector, surfaceNormal), safeUnit(wallUp:Cross(surfaceNormal), Vector3.new(1, 0, 0)))
-			probeDir = safeUnit(wallUp * moveFwd + wallRight * moveRight, hullForward)
+	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(safeDt * 16, 0, 1)), Vector3.new(0, 1, 0))
+
+	-- 2. WALLRUN DETECTION (airborne + moving forward next to a vertical wall!)
+	local justJumped = (now - lastJumpTime) < 0.24
+	if isGrounded or isSliding then
+		wallrunSide = 0
+		wallrunPart = nil
+		wallrunTimeLeft = 0
+		if isGrounded then
+			lastWallPart = nil
 		end
-
-		local frontRay = workspace:Raycast(curPos, probeDir * 5.2, params)
-
-		if frontRay and frontRay.Normal.Y < 0.72 and hasMoveInput then
-			targetNormal = frontRay.Normal
-			clinging = true
-			onRamp = false
-		elseif downRay and downRay.Normal.Y < 0.72 then
-			targetNormal = downRay.Normal
-			clinging = true
-			onRamp = false
-		elseif not downRay then
-			targetNormal = Vector3.new(0, 1, 0)
-			clinging = false
-			onRamp = false
-		end
-	end
-
-	isOnWall = clinging
-	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(dt * 16, 0, 1)), Vector3.new(0, 1, 0))
-
-	-- 2. SNAPPY CAMERA-RELATIVE MOVEMENT
-	local planeFwd: Vector3
-	local planeRight: Vector3
-	if isOnWall then
-		planeFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 1, 0))
-		planeRight = safeUnit(projectOnPlane(camCF.RightVector, surfaceNormal), safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0)))
 	else
-		planeFwd = safeUnit(projectOnPlane(camCF.LookVector, surfaceNormal), Vector3.new(0, 0, -1))
-		planeRight = safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
+		local wallRayOrigin = curPos + Vector3.new(0, 1.4, 0)
+		local rightHit = workspace:Raycast(wallRayOrigin, camCF.RightVector * 2.55, params)
+		local leftHit = workspace:Raycast(wallRayOrigin, -camCF.RightVector * 2.55, params)
+
+		local function isValidWall(hit: RaycastResult?): boolean
+			if not hit then
+				return false
+			end
+			if math.abs(hit.Normal.Y) > 0.25 then
+				return false
+			end
+			if hit.Instance == lastWallPart and now < lastWallCooldownEnd then
+				return false
+			end
+			return true
+		end
+
+		local chosenSide = 0
+		local chosenHit: RaycastResult? = nil
+		if wallrunSide == 1 and isValidWall(rightHit) then
+			chosenSide = 1
+			chosenHit = rightHit
+		elseif wallrunSide == -1 and isValidWall(leftHit) then
+			chosenSide = -1
+			chosenHit = leftHit
+		elseif isValidWall(rightHit) then
+			chosenSide = 1
+			chosenHit = rightHit
+		elseif isValidWall(leftHit) then
+			chosenSide = -1
+			chosenHit = leftHit
+		end
+
+		local wantsForward = moveFwd > 0
+		if chosenSide ~= 0 and chosenHit and wantsForward and not justJumped then
+			if wallrunSide ~= chosenSide or wallrunPart ~= chosenHit.Instance then
+				wallrunSide = chosenSide
+				wallrunPart = chosenHit.Instance
+				wallrunTimeLeft = 2.1
+			else
+				wallrunTimeLeft = math.max(0, wallrunTimeLeft - safeDt)
+			end
+			if wallrunTimeLeft > 0 then
+				wallrunNormal = Vector3.new(chosenHit.Normal.X, 0, chosenHit.Normal.Z).Unit
+			else
+				lastWallPart = wallrunPart
+				lastWallCooldownEnd = now + 0.55
+				wallrunSide = 0
+				wallrunPart = nil
+			end
+		else
+			wallrunSide = 0
+			wallrunPart = nil
+			wallrunTimeLeft = 0
+		end
 	end
 
+	-- 3. MOVEMENT & WALLRUN / SLIDE PHYSICS
+	local planeFwd = safeUnit(projectOnPlane(camCF.LookVector, surfaceNormal), Vector3.new(0, 0, -1))
+	local planeRight = safeUnit(planeFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
 	local wishVec = planeFwd * moveFwd + planeRight * moveRight
 	local desiredVel = Vector3.zero
 
-	if isSliding then
-		-- Fast ground slide: bursts forward at 1.85x speed (up to 2.15x downhill on ramps!) with smooth taper
+	if wallrunSide ~= 0 then
+		-- Glide smoothly along the wall tangent at 1.28x speed with low gravity!
+		local rawTangent = Vector3.new(-wallrunNormal.Z, 0, wallrunNormal.X)
+		if rawTangent:Dot(camCF.LookVector) < 0 then
+			rawTangent = -rawTangent
+		end
+		local wallTangent = safeUnit(rawTangent, camCF.LookVector)
+		desiredVel = wallTangent * (effectiveSpeed * 1.28) - wallrunNormal * 5.0
+		hullForward = rotateTowardOnPlane(hullForward, wallTangent, Vector3.new(0, 1, 0), 18 * safeDt)
+	elseif isSliding then
 		local slideSlopeDir = safeUnit(projectOnPlane(slideDir, surfaceNormal), slideDir)
 		local downhillBonus = if slideSlopeDir.Y < -0.05 then 1.2 else 1.0
 		local progress = math.clamp(slideTimeLeft / 0.62, 0, 1)
 		local slideMult = (1.15 + 0.72 * progress) * downhillBonus
 		desiredVel = slideSlopeDir * (effectiveSpeed * slideMult)
-		hullForward = rotateTowardOnPlane(hullForward, slideSlopeDir, surfaceNormal, 18 * dt)
+		hullForward = rotateTowardOnPlane(hullForward, slideSlopeDir, surfaceNormal, 18 * safeDt)
 	elseif wishVec.Magnitude > 0.01 then
 		local wishDir = wishVec.Unit
 		desiredVel = wishDir * effectiveSpeed
-
-		if hull.canStrafe then
-			hullForward = rotateTowardOnPlane(hullForward, planeFwd, surfaceNormal, 18 * dt)
-		else
-			local snapTurnSpeed = 12 + derived.turnRate * 1.5
-			hullForward = rotateTowardOnPlane(hullForward, wishDir, surfaceNormal, snapTurnSpeed * dt)
-		end
+		local snapTurnSpeed = 14 + derived.turnRate * 1.5
+		hullForward = rotateTowardOnPlane(hullForward, wishDir, surfaceNormal, snapTurnSpeed * safeDt)
 	else
 		hullForward = safeUnit(projectOnPlane(hullForward, surfaceNormal), planeFwd)
 	end
 
-	if hull.bounceFactor > 0 and desiredVel.Magnitude > 6 and (os.clock() - lastBounceTime) >= 0.25 then
-		local hit = workspace:Raycast(curPos, desiredVel.Unit * 4.5, params)
-		if hit and hit.Normal.Y < 0.5 then
-			lastBounceTime = os.clock()
-			local reflected = desiredVel - 2 * desiredVel:Dot(hit.Normal) * hit.Normal
-			externalImpulse += reflected.Unit * (effectiveSpeed * hull.bounceFactor)
-			TankCamera.AddShake(0.28)
-		end
-	end
-
 	desiredVel += externalImpulse
-	externalImpulse *= math.max(0, 1 - dt * 7.5)
+	externalImpulse *= math.max(0, 1 - safeDt * 7.5)
 	if externalImpulse.Magnitude < 0.2 then
 		externalImpulse = Vector3.zero
 	end
 
-	local isCharacterMode = activeTank:GetAttribute("EntityMode") == "Character"
-	if isCharacterMode and UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
-		tryJump(false)
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox() then
+		tryJump()
 	end
 
-	local justJumped = (os.clock() - lastJumpTime) < 0.32
-
-	if isOnWall and not justJumped then
-		linVel.MaxAxesForce = Vector3.new(150000, 150000, 150000)
-		linVel.VectorVelocity = desiredVel - surfaceNormal * 14
+	local curVel = chassis.AssemblyLinearVelocity
+	if wallrunSide ~= 0 then
+		-- Hold gentle low-gravity glide along the wall
+		local targetY = math.clamp(curVel.Y * 0.85, -2.0, 5.5)
+		linVel.MaxAxesForce = Vector3.new(150000, 42000, 150000)
+		linVel.VectorVelocity = Vector3.new(desiredVel.X, targetY, desiredVel.Z)
 	elseif onRamp and not justJumped then
 		linVel.MaxAxesForce = Vector3.new(150000, 95000, 150000)
 		linVel.VectorVelocity = desiredVel - surfaceNormal * 6
-	elseif hull.canWallHover and not justJumped then
-		local ground = workspace:Raycast(curPos, Vector3.new(0, -6, 0), params)
-		local hoverY = 0
-		if ground then
-			local err = 2.6 - ground.Distance
-			hoverY = math.clamp(err * 18, -22, 26)
-			linVel.MaxAxesForce = Vector3.new(150000, 65000, 150000)
-		else
-			linVel.MaxAxesForce = Vector3.new(150000, 0, 150000)
-		end
-		linVel.VectorVelocity = Vector3.new(desiredVel.X, hoverY, desiredVel.Z)
 	else
 		linVel.MaxAxesForce = Vector3.new(150000, 0, 150000)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	-- Keep character/tank strictly UPRIGHT on flat floor AND walkable ramps/wedges! Only tilt on vertical walls (Wallclimber/Hover)
-	if isOnWall and surfaceNormal.Y < 0.72 then
-		local baseFwd = safeUnit(projectOnPlane(Vector3.new(0, 1, 0), surfaceNormal), Vector3.new(0, 0, -1))
-		local baseRight = safeUnit(baseFwd:Cross(surfaceNormal), Vector3.new(1, 0, 0))
-		local orthoFwd = safeUnit(surfaceNormal:Cross(baseRight), baseFwd)
-		alignOri.CFrame = CFrame.fromMatrix(Vector3.zero, baseRight, surfaceNormal, -orthoFwd)
-	else
-		alignOri.CFrame = CFrame.identity
-	end
+	-- Strictly upright chassis at all times
+	alignOri.CFrame = CFrame.identity
 
 	local localHullFwd = chassis.CFrame:VectorToObjectSpace(hullForward)
 	local hullYaw = math.atan2(-localHullFwd.X, -localHullFwd.Z)
@@ -693,22 +767,53 @@ function TankController.Step(dt: number)
 		hullMotor.C0 = CFrame.Angles(0, hullYaw, 0)
 	end
 
-	local curVel = chassis.AssemblyLinearVelocity
+	-- 1P Camera Roll Tilt (Wallrun 14°, Slide 5.5°, subtle Strafe 2°)
+	local rollRad = 0
+	if wallrunSide ~= 0 then
+		-- Wall on right (+1) tilts camera left (-14°); wall on left (-1) tilts camera right (+14°)
+		rollRad = -wallrunSide * math.rad(14)
+	elseif isSliding then
+		rollRad = math.rad(-5.5)
+	elseif hasMoveInput and isGrounded then
+		rollRad = -moveRight * math.rad(2.0)
+	end
+	TankCamera.SetRollTarget(rollRad)
+
 	local horizSpeed = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
 
-	-- Play standard Roblox R15 walk/run/jump/idle animations in Character Mode
-	if isCharacterMode then
-		stepStandardR15Animations(horizSpeed, isGrounded or isOnWall, curVel.Y)
+	-- Update Focus Aim Style tightness (standing still or slow walking tightens crosshair for +35% dmg & pinpoint accuracy!)
+	if styleDef.id == "Focus" then
+		local isSteady = isGrounded and not isSliding and wallrunSide == 0 and horizSpeed < 6.5
+		if isSteady then
+			focusAlpha = math.min(1.0, focusAlpha + safeDt * 2.2)
+		else
+			focusAlpha = math.max(0.0, focusAlpha - safeDt * 3.8)
+		end
 	else
-		stopAllStandardAnims()
+		focusAlpha = 1.0
 	end
 
-	-- Update first-person R6-arm gun viewmodel (only visible in First-Person Character Mode)
-	local showVM = isCharacterMode and TankCamera.IsFirstPerson() and not gigaLaunched
-	local myTeam = (activeTank:GetAttribute("Team") :: string?) or "Blue"
-	ViewmodelController.Update(dt, showVM, currentLoadout.turret, myTeam, mdx, mdy, horizSpeed, isGrounded or isOnWall, curVel.Y, isADS, isSliding)
+	-- Standard Roblox R15 animations (visible on legs/torso when looking down and to other players!)
+	stepStandardR15Animations(horizSpeed, isGrounded or wallrunSide ~= 0, curVel.Y)
 
-	-- 3. 100% CLIENT-RENDERED AIM TOWARD 3D CROSSHAIR
+	local showVM = TankCamera.IsFirstPerson() and not gigaLaunched
+	local myTeam = (activeTank:GetAttribute("Team") :: string?) or "Blue"
+	ViewmodelController.Update(
+		dt,
+		showVM,
+		currentLoadout.turret,
+		myTeam,
+		mdx,
+		mdy,
+		horizSpeed,
+		isGrounded or wallrunSide ~= 0,
+		curVel.Y,
+		isADS,
+		isSliding,
+		crosshairNormX - 0.5
+	)
+
+	-- 4. CLIENT-RENDERED AIM TOWARD 3D CROSSHAIR
 	if turretMotor then
 		local aimPos = TankCamera.GetAimPos()
 		local localAim = chassis.CFrame:PointToObjectSpace(aimPos)
@@ -716,27 +821,24 @@ function TankController.Step(dt: number)
 		local baseY = turretMotor.C0.Position.Y
 		turretMotor.C0 = CFrame.new(0, baseY, 0) * CFrame.Angles(0, desiredYaw, 0)
 
-		local now = os.clock()
 		if now - lastAimSync >= 0.065 then
 			lastAimSync = now
 			Remotes.Get("UpdateAim"):FireServer(desiredYaw, hullYaw)
 		end
 	end
 
-	-- 4. EXACT CROSSHAIR FIRING + VIEWMODEL RECOIL
+	-- 5. EXACT CROSSHAIR FIRING + ZERO-DESYNC CLIENT BEAM TRACERS
 	if isFiring and TankCamera.IsGameplayActive() then
-		local now = os.clock()
 		if now - lastFireTime >= derived.cooldown then
 			lastFireTime = now
 			local aimPos = TankCamera.GetAimPos()
 			local aimOrigin, aimDir = TankCamera.GetAimRay()
-			Remotes.Get("Fire"):FireServer(aimPos, aimOrigin, aimDir)
+			Remotes.Get("Fire"):FireServer(aimPos, aimOrigin, aimDir, focusAlpha)
 
 			if showVM then
 				ViewmodelController.NotifyFire(currentLoadout.turret)
 			end
 
-			-- Spawn instant zero-desync client Beam directly from the client barrel tip!
 			local visualMuzzlePos: Vector3? = if showVM then ViewmodelController.GetMuzzleWorldPosition() else nil
 			if not visualMuzzlePos then
 				local worldMuzzle = activeTank:FindFirstChild("Muzzle", true)
@@ -749,13 +851,14 @@ function TankController.Step(dt: number)
 					localFlashFn(visualMuzzlePos, 0.35, 1.15, Color3.fromRGB(255, 212, 138), 0.055)
 				end
 				local tDef = derived.turret
+				local focusExtraSpread = if styleDef.id == "Focus" then (1.0 - focusAlpha) * (styleDef.maxMoveSpreadDeg or 6.5) else 0
 				if tDef.pierceAll and localGigaBeamFn then
 					localGigaBeamFn(visualMuzzlePos, aimOrigin + aimDir * 540)
 				elseif tDef.isHitscan and localBeamFn then
 					local palette = TankConfig.TEAM_COLORS[myTeam] or TankConfig.TEAM_COLORS.Blue
 					local width = math.clamp(derived.bulletRadius * 0.24, 0.14, 0.34)
 					local pellets = tDef.pellets or 1
-					local spreadDeg = tDef.spreadDeg or 0
+					local spreadDeg = (tDef.spreadDeg or 0) + focusExtraSpread
 					for _ = 1, pellets do
 						local endPt = aimPos
 						if spreadDeg > 0.1 then

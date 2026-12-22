@@ -1,5 +1,5 @@
 --!strict
--- TankConfig.luau: Shared definitions for movement gear, grounded 3D firearms (incl. Giga Sniper), stats, and arena.
+-- TankConfig.luau: Shared definitions for Aim Styles, grounded 3D firearms (incl. Giga Sniper), stats, and arena.
 
 export type StatMap = {
 	Armor: number,
@@ -11,8 +11,7 @@ export type StatMap = {
 }
 
 export type Loadout = {
-	shape: string,
-	hull: string,
+	aimStyle: string,
 	turret: string,
 	stats: StatMap,
 }
@@ -36,86 +35,55 @@ TankConfig.STAT_ORDER = {
 	{ id = "Damage", label = "Damage" },
 }
 
-TankConfig.SHAPES = {
-	{ id = "Dome", label = "Dome" },
-	{ id = "Cylinder", label = "Cylinder" },
-	{ id = "Box", label = "Box" },
-}
-
-TankConfig.HULLS = {
-	Treads = {
-		id = "Treads",
-		label = "Standard",
-		desc = "Balanced traction and extra armor.",
-		unlockLevel = 1,
-		speedMult = 1.0,
-		turnRate = 2.6,
-		hpBonus = 15,
-		canStrafe = false,
-		canWallClimb = false,
-		canWallHover = false,
-		jumpPower = 0,
-		bounceFactor = 0.0,
+-- 4 distinct First-Person Aim Styles with clear skill-based trade-offs
+TankConfig.AIM_STYLES = {
+	Center = {
+		id = "Center",
+		label = "Center",
+		shortTag = "Standard",
+		desc = "Classic centered crosshair with consistent accuracy.",
+		damageMult = 1.0,
+		offsetX = 0.50,
+		sweepAmplitude = 0,
+		sweepSpeed = 0,
+		maxMoveSpreadDeg = 0,
 	},
-	Wallclimber = {
-		id = "Wallclimber",
-		label = "Wallclimber",
-		desc = "Grip gear that scales vertical walls.",
-		unlockLevel = 1,
-		speedMult = 0.96,
-		turnRate = 2.7,
-		hpBonus = 10,
-		canStrafe = false,
-		canWallClimb = true,
-		canWallHover = false,
-		jumpPower = 0,
-		bounceFactor = 0.0,
+	RightOffset = {
+		id = "RightOffset",
+		label = "Right-Offset",
+		shortTag = "+25% DMG",
+		desc = "Crosshair locked to the right side (~68%) — angle shots for +25% damage.",
+		damageMult = 1.25,
+		offsetX = 0.68,
+		sweepAmplitude = 0,
+		sweepSpeed = 0,
+		maxMoveSpreadDeg = 0,
 	},
-	Hover = {
-		id = "Hover",
-		label = "Hover Pack",
-		desc = "Agile directional glide and wall hovering.",
-		unlockLevel = 2,
-		speedMult = 1.12,
-		turnRate = 3.2,
-		hpBonus = -10,
-		canStrafe = true,
-		canWallClimb = false,
-		canWallHover = true,
-		jumpPower = 0,
-		bounceFactor = 0.0,
+	Sweep = {
+		id = "Sweep",
+		label = "Sweep",
+		shortTag = "+40% DMG",
+		desc = "Crosshair glides continuously left & right — time your shots for +40% damage.",
+		damageMult = 1.40,
+		offsetX = 0.50,
+		sweepAmplitude = 0.20,
+		sweepSpeed = 2.15,
+		maxMoveSpreadDeg = 0,
 	},
-	Spring = {
-		id = "Spring",
-		label = "Jump Rig",
-		desc = "Boosted jump height and mid-air double-jump.",
-		unlockLevel = 3,
-		speedMult = 1.02,
-		turnRate = 2.8,
-		hpBonus = 0,
-		canStrafe = false,
-		canWallClimb = false,
-		canWallHover = false,
-		jumpPower = 58,
-		bounceFactor = 0.0,
-	},
-	Rubber = {
-		id = "Rubber",
-		label = "Ricochet Suit",
-		desc = "Rebounds hard off concrete walls.",
-		unlockLevel = 4,
-		speedMult = 1.08,
-		turnRate = 3.0,
-		hpBonus = 5,
-		canStrafe = false,
-		canWallClimb = false,
-		canWallHover = false,
-		jumpPower = 0,
-		bounceFactor = 1.35,
+	Focus = {
+		id = "Focus",
+		label = "Focus",
+		shortTag = "+35% DMG",
+		desc = "Move/jump = wide spread; stand still or walk slow to tighten crosshair for +35% damage.",
+		damageMult = 1.35,
+		offsetX = 0.50,
+		sweepAmplitude = 0,
+		sweepSpeed = 0,
+		maxMoveSpreadDeg = 6.5,
 	},
 }
 
-TankConfig.HULL_ORDER = { "Treads", "Wallclimber", "Hover", "Spring", "Rubber" }
+TankConfig.AIM_STYLE_ORDER = { "Center", "RightOffset", "Sweep", "Focus" }
 
 TankConfig.TURRETS = {
 	AssaultRifle = {
@@ -296,8 +264,7 @@ TankConfig.TEAM_COLORS = {
 
 function TankConfig.GetDefaultLoadout(): Loadout
 	return {
-		shape = "Dome",
-		hull = "Treads",
+		aimStyle = "Center",
 		turret = "AssaultRifle",
 		stats = {
 			Armor = 3,
@@ -316,18 +283,8 @@ function TankConfig.SanitizeLoadout(raw: any, playerLevel: number): Loadout
 		return result
 	end
 
-	for _, s in ipairs(TankConfig.SHAPES) do
-		if s.id == raw.shape then
-			result.shape = s.id
-			break
-		end
-	end
-
-	if typeof(raw.hull) == "string" and TankConfig.HULLS[raw.hull] then
-		local hullDef = TankConfig.HULLS[raw.hull]
-		if TankConfig.UNLOCK_ALL_FOR_PLAYTEST or playerLevel >= hullDef.unlockLevel then
-			result.hull = raw.hull
-		end
+	if typeof(raw.aimStyle) == "string" and TankConfig.AIM_STYLES[raw.aimStyle] then
+		result.aimStyle = raw.aimStyle
 	end
 
 	if typeof(raw.turret) == "string" and TankConfig.TURRETS[raw.turret] then
@@ -363,13 +320,13 @@ function TankConfig.SanitizeLoadout(raw: any, playerLevel: number): Loadout
 end
 
 function TankConfig.ComputeDerived(loadout: Loadout)
-	local hull = TankConfig.HULLS[loadout.hull] or TankConfig.HULLS.Treads
+	local aimStyle = TankConfig.AIM_STYLES[loadout.aimStyle] or TankConfig.AIM_STYLES.Center
 	local turret = TankConfig.TURRETS[loadout.turret] or TankConfig.TURRETS.AssaultRifle
 	local st = loadout.stats
 
-	local maxHP = 100 + hull.hpBonus + st.Armor * 24
-	local moveSpeed = (18 + st.Mobility * 2.6 - st.Armor * 0.55) * hull.speedMult
-	local turnRate = hull.turnRate + st.Mobility * 0.22
+	local maxHP = 115 + st.Armor * 24
+	local moveSpeed = 18 + st.Mobility * 2.6 - st.Armor * 0.55
+	local turnRate = 3.0 + st.Mobility * 0.22
 	local bulletRadius = (0.7 + st.BulletSize * 0.22) * turret.sizeMult
 	local knockback = (24 + st.Force * 12) * turret.knockbackMult
 	local recoilImpulse = if turret.selfRecoilMult > 0 then (10 + st.Force * 8) * turret.selfRecoilMult else 0
@@ -379,7 +336,7 @@ function TankConfig.ComputeDerived(loadout: Loadout)
 	local massScale = 0.85 + st.Armor * 0.12
 
 	return {
-		hull = hull,
+		aimStyle = aimStyle,
 		turret = turret,
 		maxHP = maxHP,
 		moveSpeed = math.max(10, moveSpeed),

@@ -1,5 +1,5 @@
 --!strict
--- TankManager.luau: Manages teams, player & bot loadouts, 3D tank spawns (avatar out of hatch), HP, XP, and score.
+-- TankManager.luau: Manages teams, shooter loadouts, character rigs, HP, XP, score, and out-of-bounds watchdog.
 
 local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
@@ -26,6 +26,8 @@ export type PlayerRecord = {
 	maxHP: number,
 	alive: boolean,
 	lastFireTime: number,
+	lastMeleeTime: number,
+	lastAirSlamTime: number,
 	turretYaw: number,
 	botImpulse: Vector3,
 	tank: TankBuilder.BuiltTank?,
@@ -38,7 +40,6 @@ local botRecords: { [string]: PlayerRecord } = {}
 local botCounter = 0
 local tanksFolder: Folder
 local teamScores = { Blue = 0, Red = 0 }
-local entityMode = "Character" -- Default: Grounded Character Shooter ("Character" | "Tank")
 
 local function syncScores()
 	ReplicatedStorage:SetAttribute("BlueScore", teamScores.Blue)
@@ -62,11 +63,7 @@ local function pickBalancedTeam(): string
 			redCount += 1
 		end
 	end
-	if blueCount <= redCount then
-		return "Blue"
-	else
-		return "Red"
-	end
+	return if blueCount <= redCount then "Blue" else "Red"
 end
 
 local function updateOverheadBar(rec: PlayerRecord)
@@ -112,7 +109,6 @@ local function attachOverheadBillboard(rec: PlayerRecord, pivot: BasePart)
 	bb.AlwaysOnTop = false
 	bb.MaxDistance = 120
 	if rec.player then
-		-- Hide own overhead name & HP bar; other players still see it
 		bb.PlayerToHideFrom = rec.player
 	end
 	bb.Parent = pivot
@@ -150,74 +146,30 @@ local function attachOverheadBillboard(rec: PlayerRecord, pivot: BasePart)
 	fillCorner.Parent = fill
 end
 
-local function attachBotCommander(built: TankBuilder.BuiltTank, teamName: string)
+local function attachBotSoldier(built: TankBuilder.BuiltTank, teamName: string)
 	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
+	local pivotCF = built.turretPivot.CFrame
+	local parts = {
+		{ name = "BotLeftLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(-0.48, -1.9, 0), col = Color3.fromRGB(48, 52, 56), mat = Enum.Material.Fabric },
+		{ name = "BotRightLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(0.48, -1.9, 0), col = Color3.fromRGB(48, 52, 56), mat = Enum.Material.Fabric },
+		{ name = "BotTorso", size = Vector3.new(1.9, 2.0, 1.0), cf = pivotCF * CFrame.new(0, 0.1, 0), col = palette.primary, mat = Enum.Material.Fabric },
+		{ name = "BotLeftArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(-1.35, 0.1, 0), col = palette.secondary, mat = Enum.Material.Fabric },
+		{ name = "BotRightArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(1.35, 0.15, -0.35), col = palette.secondary, mat = Enum.Material.Fabric },
+		{ name = "BotHead", size = Vector3.new(1.3, 1.3, 1.3), cf = pivotCF * CFrame.new(0, 1.8, 0), col = Color3.fromRGB(196, 178, 158), mat = Enum.Material.SmoothPlastic },
+		{ name = "BotHelmet", size = Vector3.new(1.42, 0.65, 1.42), cf = pivotCF * CFrame.new(0, 2.25, 0), col = palette.secondary, mat = Enum.Material.Metal },
+		{ name = "BotVisor", size = Vector3.new(1.1, 0.3, 0.2), cf = pivotCF * CFrame.new(0, 1.88, -0.62), col = Color3.fromRGB(36, 42, 48), mat = Enum.Material.Glass },
+	}
+	for _, spec in ipairs(parts) do
+		local p = Instance.new("Part")
+		p.Name = spec.name
+		p.Size = spec.size
+		p.CFrame = spec.cf
+		p.Color = spec.col
+		p.Material = spec.mat or Enum.Material.SmoothPlastic
+		p.CanCollide = false
+		p.Massless = true
+		p.Parent = built.model
 
-	if built.entityMode == "Character" then
-		-- Grounded upright tactical bot soldier
-		local pivotCF = built.turretPivot.CFrame
-		local parts = {
-			{ name = "BotLeftLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(-0.48, -1.9, 0), col = Color3.fromRGB(48, 52, 56), mat = Enum.Material.Fabric },
-			{ name = "BotRightLeg", size = Vector3.new(0.85, 2.0, 0.9), cf = pivotCF * CFrame.new(0.48, -1.9, 0), col = Color3.fromRGB(48, 52, 56), mat = Enum.Material.Fabric },
-			{ name = "BotTorso", size = Vector3.new(1.9, 2.0, 1.0), cf = pivotCF * CFrame.new(0, 0.1, 0), col = palette.primary, mat = Enum.Material.Fabric },
-			{ name = "BotLeftArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(-1.35, 0.1, 0), col = palette.secondary, mat = Enum.Material.Fabric },
-			{ name = "BotRightArm", size = Vector3.new(0.75, 1.9, 0.8), cf = pivotCF * CFrame.new(1.35, 0.15, -0.35), col = palette.secondary, mat = Enum.Material.Fabric },
-			{ name = "BotHead", size = Vector3.new(1.3, 1.3, 1.3), cf = pivotCF * CFrame.new(0, 1.8, 0), col = Color3.fromRGB(196, 178, 158), mat = Enum.Material.SmoothPlastic },
-			{ name = "BotHelmet", size = Vector3.new(1.42, 0.65, 1.42), cf = pivotCF * CFrame.new(0, 2.25, 0), col = palette.secondary, mat = Enum.Material.Metal },
-			{ name = "BotVisor", size = Vector3.new(1.1, 0.3, 0.2), cf = pivotCF * CFrame.new(0, 1.88, -0.62), col = Color3.fromRGB(36, 42, 48), mat = Enum.Material.Glass },
-		}
-		for _, spec in ipairs(parts) do
-			local p = Instance.new("Part")
-			p.Name = spec.name
-			p.Size = spec.size
-			p.CFrame = spec.cf
-			p.Color = spec.col
-			p.Material = spec.mat or Enum.Material.SmoothPlastic
-			p.CanCollide = false
-			p.Massless = true
-			p.Parent = built.model
-
-			local w = Instance.new("WeldConstraint")
-			w.Part0 = built.turretPivot
-			w.Part1 = p
-			w.Parent = built.turretPivot
-		end
-		return
-	end
-
-	local seatCF = built.seat.CFrame
-
-	local torso = Instance.new("Part")
-	torso.Name = "BotTorso"
-	torso.Size = Vector3.new(1.5, 1.3, 1.0)
-	torso.CFrame = seatCF * CFrame.new(0, 1.45, 0)
-	torso.Color = palette.secondary
-	torso.Material = Enum.Material.SmoothPlastic
-	torso.CanCollide = false
-	torso.Massless = true
-	torso.Parent = built.model
-
-	local head = Instance.new("Part")
-	head.Name = "BotHead"
-	head.Size = Vector3.new(1.25, 1.25, 1.25)
-	head.CFrame = seatCF * CFrame.new(0, 2.55, 0)
-	head.Color = Color3.fromRGB(235, 240, 248)
-	head.Material = Enum.Material.SmoothPlastic
-	head.CanCollide = false
-	head.Massless = true
-	head.Parent = built.model
-
-	local visor = Instance.new("Part")
-	visor.Name = "BotVisor"
-	visor.Size = Vector3.new(1.0, 0.36, 0.25)
-	visor.CFrame = seatCF * CFrame.new(0, 2.6, -0.58)
-	visor.Color = palette.shot
-	visor.Material = Enum.Material.Neon
-	visor.CanCollide = false
-	visor.Massless = true
-	visor.Parent = built.model
-
-	for _, p in ipairs({ torso, head, visor }) do
 		local w = Instance.new("WeldConstraint")
 		w.Part0 = built.turretPivot
 		w.Part1 = p
@@ -270,21 +222,19 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 	rec.alive = true
 
 	local spawnCF = preserveCFrame or ArenaManager.GetSpawnCFrame(rec.team)
-	local built = TankBuilder.Build(rec.loadout, rec.team, spawnCF, entityMode)
+	local built = TankBuilder.Build(rec.loadout, rec.team, spawnCF)
 	built.model.Name = "Tank_" .. player.Name
 	built.model:SetAttribute("OwnerUserId", player.UserId)
 	built.model:SetAttribute("Team", rec.team)
-	built.model:SetAttribute("Hull", rec.loadout.hull)
+	built.model:SetAttribute("AimStyle", rec.loadout.aimStyle)
 	built.model:SetAttribute("Turret", rec.loadout.turret)
-	built.model:SetAttribute("Shape", rec.loadout.shape)
-	built.model:SetAttribute("EntityMode", entityMode)
 	built.model.Parent = tanksFolder
 
 	attachOverheadBillboard(rec, built.turretPivot)
 	rec.tank = built
 	rec.turretYaw = (built.model:GetAttribute("TurretYaw") :: number?) or 0
 
-	-- Keep avatar weightless & in AvatarNoCollide group so Roblox Humanoid NEVER re-enables LowerTorso/UpperTorso floor/wall collision!
+	-- Keep avatar weightless & in AvatarNoCollide group so Roblox Humanoid NEVER re-enables floor/wall collision
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.Massless = true
@@ -298,25 +248,16 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 	hum.JumpPower = 0
 	hum.JumpHeight = 0
 	hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+	hum.Sit = false
+	hum.PlatformStand = true
 
-	if entityMode == "Character" then
-		-- Stand avatar upright facing turret aim without seated bent legs
-		hum.Sit = false
-		hum.PlatformStand = true
-		hrp.CFrame = built.turretPivot.CFrame * CFrame.new(0, 0.25, 0)
-		local attachWeld = Instance.new("WeldConstraint")
-		attachWeld.Name = "CharacterAttachWeld"
-		attachWeld.Part0 = built.turretPivot
-		attachWeld.Part1 = hrp
-		attachWeld.Parent = hrp
-	else
-		hum.PlatformStand = false
-		hrp.CFrame = built.seat.CFrame * CFrame.new(0, 1.5, 0)
-		built.seat.Disabled = false
-		built.seat:Sit(hum)
-	end
+	hrp.CFrame = built.turretPivot.CFrame * CFrame.new(0, 0.25, 0)
+	local attachWeld = Instance.new("WeldConstraint")
+	attachWeld.Name = "CharacterAttachWeld"
+	attachWeld.Part0 = built.turretPivot
+	attachWeld.Part1 = hrp
+	attachWeld.Parent = hrp
 
-	-- Grant network ownership to player for 60 FPS responsive controls
 	pcall(function()
 		built.chassis:SetNetworkOwner(player)
 	end)
@@ -338,17 +279,15 @@ function TankManager.RespawnBot(rec: PlayerRecord)
 	rec.botImpulse = Vector3.zero
 
 	local spawnCF = ArenaManager.GetSpawnCFrame(rec.team)
-	local built = TankBuilder.Build(rec.loadout, rec.team, spawnCF, entityMode)
+	local built = TankBuilder.Build(rec.loadout, rec.team, spawnCF)
 	built.model.Name = "Tank_" .. rec.botId
 	built.model:SetAttribute("BotId", rec.botId)
 	built.model:SetAttribute("Team", rec.team)
-	built.model:SetAttribute("Hull", rec.loadout.hull)
+	built.model:SetAttribute("AimStyle", rec.loadout.aimStyle)
 	built.model:SetAttribute("Turret", rec.loadout.turret)
-	built.model:SetAttribute("Shape", rec.loadout.shape)
-	built.model:SetAttribute("EntityMode", entityMode)
 	built.model.Parent = tanksFolder
 
-	attachBotCommander(built, rec.team)
+	attachBotSoldier(built, rec.team)
 	attachOverheadBillboard(rec, built.turretPivot)
 	rec.tank = built
 	rec.turretYaw = (built.model:GetAttribute("TurretYaw") :: number?) or 0
@@ -363,13 +302,10 @@ end
 function TankManager.SpawnBot(teamName: string, customLoadout: TankConfig.Loadout?): PlayerRecord
 	botCounter += 1
 	local botId = "Bot_" .. tostring(botCounter)
-	local shapes = { "Dome", "Cylinder", "Box" }
-	local hulls = { "Treads", "Wallclimber", "Hover", "Spring", "Rubber" }
 	local turrets = { "AssaultRifle", "SMG", "Shotgun", "PiercingDMR" }
 
 	local loadout = customLoadout or {
-		shape = shapes[math.random(1, #shapes)],
-		hull = hulls[math.random(1, #hulls)],
+		aimStyle = "Center",
 		turret = turrets[math.random(1, #turrets)],
 		stats = {
 			Armor = 3,
@@ -394,6 +330,8 @@ function TankManager.SpawnBot(teamName: string, customLoadout: TankConfig.Loadou
 		maxHP = 100,
 		alive = false,
 		lastFireTime = 0,
+		lastMeleeTime = 0,
+		lastAirSlamTime = 0,
 		turretYaw = 0,
 		botImpulse = Vector3.zero,
 		tank = nil,
@@ -523,7 +461,6 @@ function TankManager.DamageTank(targetRec: PlayerRecord, damage: number, attacke
 			TankManager.AwardXP(attackerRec, 45)
 		end
 
-		-- Fast arcade respawn (2.5s)
 		task.delay(2.5, function()
 			if targetRec.isBot then
 				if targetRec.botId and botRecords[targetRec.botId] then
@@ -533,56 +470,6 @@ function TankManager.DamageTank(targetRec: PlayerRecord, damage: number, attacke
 				TankManager.SpawnTank(targetRec.player)
 			end
 		end)
-	end
-end
-
-function TankManager.GetEntityMode(): string
-	return entityMode
-end
-
-function TankManager.SetEntityMode(newMode: string)
-	if newMode ~= "Tank" and newMode ~= "Character" then
-		return
-	end
-	if entityMode == newMode then
-		return
-	end
-	entityMode = newMode
-	ReplicatedStorage:SetAttribute("EntityMode", entityMode)
-
-	-- Live-rebuild all alive players & bots in place
-	for player, rec in pairs(records) do
-		if rec.alive and rec.tank then
-			local curPos = rec.tank.chassis.Position
-			local ratio = rec.hp / math.max(1, rec.maxHP)
-			TankManager.SpawnTank(player, CFrame.new(curPos) * CFrame.Angles(0, rec.turretYaw, 0), ratio)
-		end
-	end
-	for _, botRec in pairs(botRecords) do
-		if botRec.alive and botRec.tank then
-			local curPos = botRec.tank.chassis.Position
-			local ratio = botRec.hp / math.max(1, botRec.maxHP)
-			local savedYaw = botRec.turretYaw
-			cleanupTank(botRec)
-			local built = TankBuilder.Build(botRec.loadout, botRec.team, CFrame.new(curPos) * CFrame.Angles(0, savedYaw, 0), entityMode)
-			built.model.Name = "Tank_" .. (botRec.botId :: string)
-			built.model:SetAttribute("BotId", botRec.botId)
-			built.model:SetAttribute("Team", botRec.team)
-			built.model:SetAttribute("Hull", botRec.loadout.hull)
-			built.model:SetAttribute("Turret", botRec.loadout.turret)
-			built.model:SetAttribute("Shape", botRec.loadout.shape)
-			built.model:SetAttribute("EntityMode", entityMode)
-			built.model.Parent = tanksFolder
-			attachBotCommander(built, botRec.team)
-			attachOverheadBillboard(botRec, built.turretPivot)
-			botRec.tank = built
-			botRec.turretYaw = savedYaw
-			botRec.hp = math.clamp(botRec.maxHP * ratio, 1, botRec.maxHP)
-			pcall(function()
-				built.chassis:SetNetworkOwner(nil)
-			end)
-			updateOverheadBar(botRec)
-		end
 	end
 end
 
@@ -596,7 +483,6 @@ function TankManager.TriggerGigaLaunch(rec: PlayerRecord, backDir: Vector3)
 	end
 	model:SetAttribute("GigaLaunched", true)
 
-	-- Disable collision cylinder so even with back flat against a wall, recoil blasts you off the map
 	local col = model:FindFirstChild("CollisionCylinder")
 	if col and col:IsA("BasePart") then
 		col.CanCollide = false
@@ -615,7 +501,6 @@ function TankManager.TriggerGigaLaunch(rec: PlayerRecord, backDir: Vector3)
 		rec.botImpulse += launchVel
 	end
 
-	-- Guaranteed ring-out death after dramatic flight off the arena
 	local launchedModel = model
 	task.delay(1.45, function()
 		if rec.alive and rec.tank and rec.tank.model == launchedModel then
@@ -635,11 +520,9 @@ function TankManager.Init()
 	tanksFolder.Name = "TankyTanks"
 	tanksFolder.Parent = workspace
 
-	ReplicatedStorage:SetAttribute("EntityMode", entityMode)
 	syncScores()
 	syncBotCount()
 
-	-- Out-of-bounds killzone watchdog (kills anyone launched off the arena or below the map)
 	local oobLimit = TankConfig.ARENA_SIZE * 0.5 + 24
 	local oobAccum = 0
 	RunService.Heartbeat:Connect(function(dt)
@@ -672,6 +555,8 @@ function TankManager.Init()
 			maxHP = 100,
 			alive = false,
 			lastFireTime = 0,
+			lastMeleeTime = 0,
+			lastAirSlamTime = 0,
 			turretYaw = 0,
 			botImpulse = Vector3.zero,
 			tank = nil,
@@ -700,7 +585,7 @@ function TankManager.Init()
 		end
 	end)
 
-	-- Live instant loadout & statpoint updates (only rebuild 3D tank when visual geometry changes)
+	-- Instant loadout & statpoint updates (only rebuild 3D rig when weapon mesh changes)
 	Remotes.Get("UpdateLoadout").OnServerEvent:Connect(function(player, rawLoadout)
 		local rec = records[player]
 		if not rec then
@@ -710,18 +595,16 @@ function TankManager.Init()
 		local nextLoadout = TankConfig.SanitizeLoadout(rawLoadout, rec.level)
 		rec.loadout = nextLoadout
 
-		local needsVisualRebuild = prev.shape ~= nextLoadout.shape
-			or prev.hull ~= nextLoadout.hull
-			or prev.turret ~= nextLoadout.turret
-			or prev.stats.Armor ~= nextLoadout.stats.Armor
-			or prev.stats.BulletSize ~= nextLoadout.stats.BulletSize
-			or prev.stats.Force ~= nextLoadout.stats.Force
+		local needsVisualRebuild = prev.turret ~= nextLoadout.turret
 
 		if rec.alive and rec.tank and needsVisualRebuild then
 			local curPos = rec.tank.chassis.Position
 			local ratio = rec.hp / math.max(1, rec.maxHP)
 			TankManager.SpawnTank(player, CFrame.new(curPos) * CFrame.Angles(0, rec.turretYaw, 0), ratio)
 		else
+			if rec.tank then
+				rec.tank.model:SetAttribute("AimStyle", nextLoadout.aimStyle)
+			end
 			local derived = TankConfig.ComputeDerived(nextLoadout)
 			local ratio = rec.hp / math.max(1, rec.maxHP)
 			rec.maxHP = derived.maxHP
@@ -731,7 +614,6 @@ function TankManager.Init()
 		end
 	end)
 
-	-- Client-rendered turret & hull yaw sync via attributes (never overwrites Motor6D.C0 on server -> zero rubber-banding)
 	Remotes.Get("UpdateAim").OnServerEvent:Connect(function(player, yaw, hullYaw)
 		local rec = records[player]
 		if not rec or not rec.alive or not rec.tank then

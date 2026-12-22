@@ -1,5 +1,5 @@
 --!strict
--- ViewmodelController.luau: First-person camera viewmodel using the player's real Roblox R6 arms (Shirt + BodyColors), 6 detailed 3D guns, ADS, slide tilt, and barrel muzzle world position.
+-- ViewmodelController.luau: First-person viewmodel with real player Roblox R6 arms, 6 detailed 3D guns, Aim Style canting (Right-Offset / Sweep), ADS, slide/wallrun tilt, and Melee/Air-Slam bash animations.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -51,6 +51,9 @@ local slideAlpha = 0
 local pumpPhase = 0
 local boltKick = 0
 local reloadTilt = 0
+local meleePhase = 0
+local meleeIsSlam = false
+local smoothAimOffX = 0
 
 local wasGrounded = true
 
@@ -147,7 +150,7 @@ local function computeR6ArmTransform(shoulderPos: Vector3, handPos: Vector3): (C
 	local diff = handPos - shoulderPos
 	local len = math.max(0.4, diff.Magnitude)
 	local dir = diff.Unit
-	local upAxis = -dir -- R6 +Y points toward shoulder, -Y points toward hand!
+	local upAxis = -dir
 	local ref = Vector3.new(0, 1, 0)
 	if math.abs(upAxis:Dot(ref)) > 0.95 then
 		ref = Vector3.new(0, 0, 1)
@@ -158,7 +161,6 @@ local function computeR6ArmTransform(shoulderPos: Vector3, handPos: Vector3): (C
 	return CFrame.fromMatrix(mid, rightAxis, upAxis, backAxis), len
 end
 
--- Builds real Roblox R6 arms inside the viewmodel model using the player's actual Shirt & BodyColors
 local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 	local char = localPlayer.Character
 
@@ -170,7 +172,6 @@ local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 	hum.EvaluateStateMachine = false
 	hum.Parent = m
 
-	-- Hidden Torso required so Roblox R6 Shirt renderer maps arm sleeves cleanly
 	local torso = Instance.new("Part")
 	torso.Name = "Torso"
 	torso.Size = Vector3.new(2, 2, 1)
@@ -213,7 +214,6 @@ local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 		end
 	end
 
-	-- Exact hand targets on each weapon's pistol grip & under-barrel handguard
 	local rightHandPos = Vector3.new(0.14, -0.28, 0.12)
 	local rightShoulderPos = Vector3.new(0.76, -0.78, 1.38)
 	local rightCF, rightLen = computeR6ArmTransform(rightShoulderPos, rightHandPos)
@@ -262,10 +262,8 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		return makeVMPart(name, size, off, col, mat, shape, m, root)
 	end
 
-	-- Real player Roblox R6 arms (with live Shirt & BodyColors)
 	buildRealPlayerR6Arms(m, root, weaponId)
 
-	-- Detailed 3D firearms
 	if weaponId == "SMG" then
 		add("Receiver", Vector3.new(0.28, 0.36, 1.35), CFrame.new(0, 0, -0.15), GUNMETAL, Enum.Material.Metal)
 		boltBaseOffset = CFrame.new(0.15, 0.06, -0.1)
@@ -366,12 +364,26 @@ function ViewmodelController.NotifyFire(weaponId: string)
 	end
 end
 
-function ViewmodelController.GetTargetADSFov(weaponId: string, isAiming: boolean): number
-	if not isAiming then
-		return 70
+function ViewmodelController.NotifyMelee(isAirSlam: boolean)
+	meleePhase = 1.0
+	meleeIsSlam = isAirSlam
+	if isAirSlam then
+		landDipVel -= 7.0
 	end
-	local cfg = WEAPON_OFFSETS[weaponId] or WEAPON_OFFSETS.AssaultRifle
-	return cfg.adsFov
+end
+
+function ViewmodelController.GetTargetFOV(weaponId: string, isAiming: boolean, isSliding: boolean, isWallrunning: boolean): number
+	if isAiming then
+		local cfg = WEAPON_OFFSETS[weaponId] or WEAPON_OFFSETS.AssaultRifle
+		return cfg.adsFov
+	end
+	if isSliding then
+		return 78
+	end
+	if isWallrunning then
+		return 75
+	end
+	return 70
 end
 
 function ViewmodelController.Update(
@@ -385,7 +397,8 @@ function ViewmodelController.Update(
 	isGrounded: boolean,
 	vertVel: number,
 	isAimingDownSights: boolean,
-	isSliding: boolean
+	isSliding: boolean,
+	aimOffsetX: number
 )
 	if not visible then
 		if vmModel then
@@ -431,13 +444,15 @@ function ViewmodelController.Update(
 
 	local al = -140 * landDip - 15 * landDipVel
 	landDipVel += al * safeDt
-	landDip = math.clamp(landDip + landDipVel * safeDt, -0.35, 0.2)
+	landDip = math.clamp(landDip + landDipVel * safeDt, -0.45, 0.2)
 
 	local targetADS = if isAimingDownSights then 1 else 0
 	adsAlpha += (targetADS - adsAlpha) * math.clamp(safeDt * 14, 0, 1)
 
 	local targetSlide = if isSliding then 1 else 0
 	slideAlpha += (targetSlide - slideAlpha) * math.clamp(safeDt * 12, 0, 1)
+
+	smoothAimOffX += (aimOffsetX - smoothAimOffX) * math.clamp(safeDt * 18, 0, 1)
 
 	equipProgress = math.min(1, equipProgress + safeDt * 4.5)
 	local equipEase = 1 - (1 - equipProgress) ^ 3
@@ -461,9 +476,25 @@ function ViewmodelController.Update(
 	if pumpPhase > 0 then
 		pumpPhase = math.max(0, pumpPhase - safeDt * 2.1)
 	end
+	if meleePhase > 0 then
+		meleePhase = math.max(0, meleePhase - safeDt * (if meleeIsSlam then 2.6 else 3.8))
+	end
 
 	local cfg = WEAPON_OFFSETS[weaponId] or WEAPON_OFFSETS.AssaultRifle
-	local baseOffset = cfg.hip:Lerp(cfg.ads, adsAlpha)
+	-- Shift ADS & hip gun cleanly toward off-center or sweeping crosshair!
+	local adsOffCF = cfg.ads * CFrame.new(smoothAimOffX * 1.45, 0, 0)
+	local hipOffCF = cfg.hip * CFrame.new(smoothAimOffX * 0.75, 0, 0)
+	local baseOffset = hipOffCF:Lerp(adsOffCF, adsAlpha)
+
+	local aimYawRad = -smoothAimOffX * 1.15
+	local aimCantRoll = -smoothAimOffX * 0.35
+
+	local meleeWave = math.sin(meleePhase * math.pi)
+	local meleeZ = if meleeIsSlam then -0.55 * meleeWave else -0.75 * meleeWave
+	local meleeY = if meleeIsSlam then -0.42 * meleeWave else 0.06 * meleeWave
+	local meleePitch = if meleeIsSlam then -0.65 * meleeWave else -0.22 * meleeWave
+	local meleeYaw = if meleeIsSlam then 0 else 0.52 * meleeWave
+	local meleeRoll = if meleeIsSlam then 0.25 * meleeWave else -0.45 * meleeWave
 
 	local equipDrop = (1 - equipEase) * -0.55
 	local equipPitch = (1 - equipEase) * -0.45
@@ -472,12 +503,12 @@ function ViewmodelController.Update(
 
 	local animCF = CFrame.new(
 		swayX + bobX,
-		swayY - bobY + landDip + equipDrop + slideDrop,
-		recoilZ
+		swayY - bobY + landDip + equipDrop + slideDrop + meleeY,
+		recoilZ + meleeZ
 	) * CFrame.Angles(
-		recoilPitch + equipPitch + swayY * 0.9,
-		swayX * 1.4,
-		recoilRoll + tiltRoll
+		recoilPitch + equipPitch + swayY * 0.9 + meleePitch,
+		swayX * 1.4 + aimYawRad + meleeYaw,
+		recoilRoll + tiltRoll + aimCantRoll + meleeRoll
 	)
 
 	local finalRootCF = cam.CFrame * baseOffset * animCF
@@ -491,7 +522,6 @@ function ViewmodelController.Update(
 				if child == pumpPart and pumpBaseOffset then
 					child.CFrame = finalRootCF * pumpBaseOffset * CFrame.new(0, 0, pumpStroke)
 				elseif child == leftArmPart and leftArmBaseOffset and pumpPart then
-					-- Left R6 arm pumps cleanly together with the shotgun forend!
 					child.CFrame = finalRootCF * leftArmBaseOffset * CFrame.new(0, 0, pumpStroke * 0.85)
 				elseif child == boltPart and boltBaseOffset then
 					child.CFrame = finalRootCF * boltBaseOffset * CFrame.new(0, 0, boltKick * 0.22)

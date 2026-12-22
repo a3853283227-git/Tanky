@@ -1,5 +1,5 @@
 --!strict
--- LoadoutUI.luau: Clean English arcade HUD, [B] Loadout & 15-Statpoints builder, and [F4] Creator/Studio Admin Panel.
+-- LoadoutUI.luau: Grounded FPS HUD with dynamic 4-style crosshair (Center/Right-Offset/Sweep/Focus), [F] Air-Slam indicator, [B] Loadout & Aim Styles, and [J] Admin Panel.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,6 +30,7 @@ local playerState = {
 local draftLoadout: TankConfig.Loadout = TankConfig.GetDefaultLoadout()
 local drawerOpen = false
 local adminOpen = false
+local hitMarkerUntil = 0
 
 -- UI references
 local screenGui: ScreenGui
@@ -38,23 +39,30 @@ local redScoreLbl: TextLabel
 local timerLbl: TextLabel
 local hpFill: Frame
 local hpText: TextLabel
+local slamPill: Frame
+local slamFill: Frame
+local slamText: TextLabel
 local levelLbl: TextLabel
 local xpFill: Frame
+local sweepTrack: Frame
 local crosshairFrame: Frame
+local chTop: Frame
+local chBottom: Frame
+local chLeft: Frame
+local chRight: Frame
 local reloadTrack: Frame
 local reloadFill: Frame
 local toastLbl: TextLabel
 local drawerFrame: Frame
 local pointsRemainingLbl: TextLabel
+local aimStyleDescLbl: TextLabel
 local adminFrame: Frame? = nil
 local adminStatusLbl: TextLabel? = nil
 local adminModeBtn: TextButton? = nil
 local adminSpeedLbl: TextButton? = nil
-local adminMouseLockBtn: TextButton? = nil
-local adminEntityModeBtn: TextButton? = nil
+local adminCamDebugBtn: TextButton? = nil
 
-local shapeButtons: { [string]: TextButton } = {}
-local hullButtons: { [string]: TextButton } = {}
+local aimStyleButtons: { [string]: TextButton } = {}
 local turretButtons: { [string]: TextButton } = {}
 local statValueLabels: { [string]: TextLabel } = {}
 local statBarFills: { [string]: Frame } = {}
@@ -71,8 +79,7 @@ end
 
 local function cloneLoadout(src: TankConfig.Loadout): TankConfig.Loadout
 	return {
-		shape = src.shape,
-		hull = src.hull,
+		aimStyle = src.aimStyle or "Center",
 		turret = src.turret,
 		stats = {
 			Armor = src.stats.Armor,
@@ -108,17 +115,18 @@ local function getUsedPoints(stats: TankConfig.StatMap): number
 end
 
 local function refreshDrawerVisuals()
-	for id, btn in pairs(shapeButtons) do
-		local active = draftLoadout.shape == id
-		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
-	end
-	for id, btn in pairs(hullButtons) do
-		local active = draftLoadout.hull == id
+	for id, btn in pairs(aimStyleButtons) do
+		local active = draftLoadout.aimStyle == id
 		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
 	end
 	for id, btn in pairs(turretButtons) do
 		local active = draftLoadout.turret == id
 		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
+	end
+
+	local styleDef = TankConfig.AIM_STYLES[draftLoadout.aimStyle] or TankConfig.AIM_STYLES.Center
+	if aimStyleDescLbl then
+		aimStyleDescLbl.Text = styleDef.desc
 	end
 
 	local used = getUsedPoints(draftLoadout.stats)
@@ -188,18 +196,7 @@ function LoadoutUI.ShowToast(text: string, color: Color3?)
 end
 
 function LoadoutUI.FlashHitMarker()
-	for _, child in ipairs(crosshairFrame:GetChildren()) do
-		if child:IsA("Frame") then
-			child.BackgroundColor3 = Color3.fromRGB(255, 92, 92)
-		end
-	end
-	task.delay(0.12, function()
-		for _, child in ipairs(crosshairFrame:GetChildren()) do
-			if child:IsA("Frame") then
-				child.BackgroundColor3 = Color3.new(1, 1, 1)
-			end
-		end
-	end)
+	hitMarkerUntil = os.clock() + 0.13
 end
 
 function LoadoutUI.ApplyServerState(data: any)
@@ -225,18 +222,62 @@ function LoadoutUI.UpdateHUD()
 	local secs = rem % 60
 	timerLbl.Text = string.format("%d:%02d", mins, secs)
 
-	-- Keep center crosshair synced with lock state (visible in first-person or locked third-person)
 	local anyOpen = drawerOpen or adminOpen
-	local lockedCenter = (not anyOpen) and TankCamera.IsMouseLocked()
-	crosshairFrame.Visible = lockedCenter
+	local showCrosshair = (not anyOpen) and TankCamera.IsMouseLocked()
+	local aim = TankController.GetAimUIState()
 
-	-- Vertical reload bar beside crosshair (shows while reloading, hides once ready)
+	crosshairFrame.Visible = showCrosshair
+	crosshairFrame.Position = UDim2.new(aim.nx, -12, aim.ny, -12)
+
+	-- Sweep rail indicator
+	sweepTrack.Visible = showCrosshair and (aim.style == "Sweep")
+
+	-- Dynamic crosshair gap (Focus shrinks when steady, expands when moving/airborne)
+	local gap = 5
+	if aim.style == "Focus" then
+		gap = math.round(2 + (1 - aim.focusAlpha) * 18)
+	end
+	chTop.Position = UDim2.fromOffset(11, 11 - gap - 7)
+	chBottom.Position = UDim2.fromOffset(11, 13 + gap)
+	chLeft.Position = UDim2.fromOffset(11 - gap - 7, 11)
+	chRight.Position = UDim2.fromOffset(13 + gap, 11)
+
+	-- Crosshair color (hitmarker red > fully-focused gold/cyan > crisp white)
+	local chColor = Color3.new(1, 1, 1)
+	if os.clock() < hitMarkerUntil then
+		chColor = Color3.fromRGB(255, 86, 86)
+	elseif aim.style == "Focus" and aim.focusAlpha >= 0.90 then
+		chColor = Color3.fromRGB(116, 232, 212)
+	elseif aim.style == "Sweep" then
+		chColor = Color3.fromRGB(244, 214, 126)
+	elseif aim.style == "RightOffset" then
+		chColor = Color3.fromRGB(186, 216, 248)
+	end
+	chTop.BackgroundColor3 = chColor
+	chBottom.BackgroundColor3 = chColor
+	chLeft.BackgroundColor3 = chColor
+	chRight.BackgroundColor3 = chColor
+
+	-- Vertical reload bar right beside the crosshair
 	local prog = TankController.GetReloadProgress()
 	if prog < 0.995 then
 		reloadTrack.Visible = true
 		reloadFill.Size = UDim2.fromScale(1, prog)
 	else
 		reloadTrack.Visible = false
+	end
+
+	-- Air-Slam / Melee [F] pill
+	slamFill.Size = UDim2.fromScale(aim.airSlamProgress, 1)
+	if aim.isAirborneHigh and aim.airSlamReady then
+		slamText.Text = "[F] AIR SLAM!"
+		slamFill.BackgroundColor3 = Color3.fromRGB(228, 162, 62)
+	elseif aim.airSlamReady then
+		slamText.Text = "[F] SLAM READY"
+		slamFill.BackgroundColor3 = Color3.fromRGB(64, 94, 124)
+	else
+		slamText.Text = "[F] RECHARGING"
+		slamFill.BackgroundColor3 = Color3.fromRGB(54, 58, 66)
 	end
 
 	if adminStatusLbl and adminModeBtn then
@@ -249,15 +290,10 @@ function LoadoutUI.UpdateHUD()
 		local mult = (ReplicatedStorage:GetAttribute("GlobalSpeedMult") :: number?) or 1.0
 		adminSpeedLbl.Text = string.format("Speed: %.2fx", mult)
 	end
-	if adminMouseLockBtn then
-		local locked = TankCamera.GetThirdPersonMouseLock()
-		adminMouseLockBtn.Text = if locked then "3P MouseLock: ON" else "3P MouseLock: OFF (RMB Orbit)"
-		adminMouseLockBtn.BackgroundColor3 = if locked then Color3.fromRGB(66, 98, 128) else Color3.fromRGB(58, 62, 70)
-	end
-	if adminEntityModeBtn then
-		local eMode = (ReplicatedStorage:GetAttribute("EntityMode") :: string?) or "Character"
-		adminEntityModeBtn.Text = if eMode == "Character" then "Mode: Character -> Tank" else "Mode: Tank -> Character"
-		adminEntityModeBtn.BackgroundColor3 = if eMode == "Character" then Color3.fromRGB(58, 108, 86) else Color3.fromRGB(96, 74, 126)
+	if adminCamDebugBtn then
+		local dbg = TankCamera.GetThirdPersonDebug()
+		adminCamDebugBtn.Text = if dbg then "Camera: 3P Debug (Scroll)" else "Camera: 1P Only"
+		adminCamDebugBtn.BackgroundColor3 = if dbg then Color3.fromRGB(118, 86, 174) else Color3.fromRGB(58, 96, 128)
 	end
 end
 
@@ -270,7 +306,7 @@ function LoadoutUI.Init()
 	screenGui.IgnoreGuiInset = true
 	screenGui.Parent = playerGui
 
-	-- 1. TOP SCORE + TIMER (grounded dark tactical bar)
+	-- 1. TOP SCORE + TIMER
 	local topBar = Instance.new("Frame")
 	topBar.Size = UDim2.fromOffset(250, 38)
 	topBar.Position = UDim2.new(0.5, -125, 0, 14)
@@ -310,7 +346,7 @@ function LoadoutUI.Init()
 	redScoreLbl.TextSize = 19
 	redScoreLbl.Parent = topBar
 
-	-- 2. TOP LEFT: LEVEL + LOADOUT BUTTON (below Roblox topbar)
+	-- 2. TOP LEFT: LOADOUT BUTTON + LEVEL
 	local topLeft = Instance.new("Frame")
 	topLeft.Size = UDim2.fromOffset(172, 66)
 	topLeft.Position = UDim2.fromOffset(16, 68)
@@ -358,7 +394,7 @@ function LoadoutUI.Init()
 	xpFill.Parent = xpBg
 	makeCorner(xpFill, 3)
 
-	-- 3. BOTTOM HUD: COMPACT HP BAR ONLY
+	-- 3. BOTTOM HUD: COMPACT HP BAR + [F] AIR-SLAM PILL
 	local bottomBox = Instance.new("Frame")
 	bottomBox.Size = UDim2.fromOffset(310, 34)
 	bottomBox.Position = UDim2.new(0.5, -155, 1, -50)
@@ -393,29 +429,73 @@ function LoadoutUI.Init()
 	hpText.TextSize = 12
 	hpText.Parent = hpBg
 
-	-- 4. CROSSHAIR
+	slamPill = Instance.new("Frame")
+	slamPill.Size = UDim2.fromOffset(118, 34)
+	slamPill.Position = UDim2.new(0.5, 165, 1, -50)
+	slamPill.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
+	slamPill.BackgroundTransparency = 0.16
+	slamPill.BorderSizePixel = 0
+	slamPill.Parent = screenGui
+	makeCorner(slamPill, 6)
+	makeStroke(slamPill, Color3.fromRGB(70, 76, 84))
+
+	local slamBg = Instance.new("Frame")
+	slamBg.Size = UDim2.new(1, -10, 0, 20)
+	slamBg.Position = UDim2.fromOffset(5, 7)
+	slamBg.BackgroundColor3 = Color3.fromRGB(34, 38, 44)
+	slamBg.BorderSizePixel = 0
+	slamBg.Parent = slamPill
+	makeCorner(slamBg, 4)
+
+	slamFill = Instance.new("Frame")
+	slamFill.Size = UDim2.fromScale(1, 1)
+	slamFill.BackgroundColor3 = Color3.fromRGB(64, 94, 124)
+	slamFill.BorderSizePixel = 0
+	slamFill.Parent = slamBg
+	makeCorner(slamFill, 4)
+
+	slamText = Instance.new("TextLabel")
+	slamText.Size = UDim2.fromScale(1, 1)
+	slamText.BackgroundTransparency = 1
+	slamText.Text = "[F] SLAM READY"
+	slamText.TextColor3 = Color3.new(1, 1, 1)
+	slamText.Font = Enum.Font.GothamBold
+	slamText.TextSize = 10
+	slamText.Parent = slamBg
+
+	-- 4. DYNAMIC CROSSHAIR + SWEEP RAIL + RELOAD BAR
+	sweepTrack = Instance.new("Frame")
+	sweepTrack.Name = "SweepRail"
+	sweepTrack.AnchorPoint = Vector2.new(0.5, 0.5)
+	sweepTrack.Position = UDim2.fromScale(0.5, 0.5)
+	sweepTrack.Size = UDim2.new(0.40, 0, 0, 2)
+	sweepTrack.BackgroundColor3 = Color3.fromRGB(244, 214, 126)
+	sweepTrack.BackgroundTransparency = 0.72
+	sweepTrack.BorderSizePixel = 0
+	sweepTrack.Visible = false
+	sweepTrack.Parent = screenGui
+
 	crosshairFrame = Instance.new("Frame")
 	crosshairFrame.Size = UDim2.fromOffset(24, 24)
 	crosshairFrame.Position = UDim2.new(0.5, -12, 0.5, -12)
 	crosshairFrame.BackgroundTransparency = 1
 	crosshairFrame.Parent = screenGui
 
-	local bars = {
-		{ size = UDim2.fromOffset(2, 7), pos = UDim2.fromOffset(11, 0) },
-		{ size = UDim2.fromOffset(2, 7), pos = UDim2.fromOffset(11, 17) },
-		{ size = UDim2.fromOffset(7, 2), pos = UDim2.fromOffset(0, 11) },
-		{ size = UDim2.fromOffset(7, 2), pos = UDim2.fromOffset(17, 11) },
-	}
-	for _, b in ipairs(bars) do
+	local function makeTick(size: UDim2, pos: UDim2): Frame
 		local f = Instance.new("Frame")
-		f.Size = b.size
-		f.Position = b.pos
+		f.Size = size
+		f.Position = pos
 		f.BackgroundColor3 = Color3.new(1, 1, 1)
 		f.BorderSizePixel = 0
 		f.Parent = crosshairFrame
+		return f
 	end
 
-	-- Slim vertical reload bar right beside the crosshair
+	chTop = makeTick(UDim2.fromOffset(2, 7), UDim2.fromOffset(11, 0))
+	chBottom = makeTick(UDim2.fromOffset(2, 7), UDim2.fromOffset(11, 17))
+	chLeft = makeTick(UDim2.fromOffset(7, 2), UDim2.fromOffset(0, 11))
+	chRight = makeTick(UDim2.fromOffset(7, 2), UDim2.fromOffset(17, 11))
+
 	reloadTrack = Instance.new("Frame")
 	reloadTrack.Name = "CrosshairReload"
 	reloadTrack.Size = UDim2.fromOffset(3, 24)
@@ -453,8 +533,8 @@ function LoadoutUI.Init()
 
 	-- 6. LOADOUT & STATPOINTS DRAWER ([B])
 	drawerFrame = Instance.new("Frame")
-	drawerFrame.Size = UDim2.fromOffset(440, 520)
-	drawerFrame.Position = UDim2.new(0.5, -220, 0.5, -260)
+	drawerFrame.Size = UDim2.fromOffset(450, 540)
+	drawerFrame.Position = UDim2.new(0.5, -225, 0.5, -270)
 	drawerFrame.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
 	drawerFrame.BackgroundTransparency = 0.04
 	drawerFrame.BorderSizePixel = 0
@@ -467,7 +547,7 @@ function LoadoutUI.Init()
 	header.Size = UDim2.new(1, -24, 0, 32)
 	header.Position = UDim2.fromOffset(14, 10)
 	header.BackgroundTransparency = 1
-	header.Text = "LOADOUT & STATPOINTS"
+	header.Text = "LOADOUT & AIM STYLES"
 	header.TextXAlignment = Enum.TextXAlignment.Left
 	header.TextColor3 = Color3.fromRGB(234, 236, 240)
 	header.Font = Enum.Font.GothamBlack
@@ -479,12 +559,12 @@ function LoadoutUI.Init()
 	scroll.Position = UDim2.fromOffset(12, 46)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
-	scroll.CanvasSize = UDim2.fromOffset(0, 640)
+	scroll.CanvasSize = UDim2.fromOffset(0, 620)
 	scroll.ScrollBarThickness = 5
 	scroll.Parent = drawerFrame
 
 	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 10)
+	layout.Padding = UDim.new(0, 9)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = scroll
 
@@ -533,28 +613,40 @@ function LoadoutUI.Init()
 		end
 	end
 
-	addSectionTitle("MOVEMENT GEAR", 3)
-	local hullItems = {}
-	for _, id in ipairs(TankConfig.HULL_ORDER) do
-		table.insert(hullItems, { id = id, label = TankConfig.HULLS[id].label })
+	addSectionTitle("AIM STYLE (SKILL TRADE-OFF)", 1)
+	local styleItems = {}
+	for _, id in ipairs(TankConfig.AIM_STYLE_ORDER) do
+		local st = TankConfig.AIM_STYLES[id]
+		table.insert(styleItems, { id = id, label = string.format("%s · %s", st.label, st.shortTag) })
 	end
-	addButtonGrid(hullItems, 3, 4, hullButtons, function(id)
-		draftLoadout.hull = id
+	addButtonGrid(styleItems, 2, 2, aimStyleButtons, function(id)
+		draftLoadout.aimStyle = id
 	end)
 
-	addSectionTitle("WEAPONS (TIER 1 - 3)", 5)
+	aimStyleDescLbl = Instance.new("TextLabel")
+	aimStyleDescLbl.Size = UDim2.new(1, -8, 0, 28)
+	aimStyleDescLbl.BackgroundTransparency = 1
+	aimStyleDescLbl.Text = TankConfig.AIM_STYLES.Center.desc
+	aimStyleDescLbl.TextWrapped = true
+	aimStyleDescLbl.TextXAlignment = Enum.TextXAlignment.Left
+	aimStyleDescLbl.TextColor3 = Color3.fromRGB(184, 198, 218)
+	aimStyleDescLbl.Font = Enum.Font.Gotham
+	aimStyleDescLbl.TextSize = 11
+	aimStyleDescLbl.LayoutOrder = 3
+	aimStyleDescLbl.Parent = scroll
+
+	addSectionTitle("WEAPONS (TIER 1 - 3)", 4)
 	local turretItems = {}
 	for _, id in ipairs(TankConfig.TURRET_ORDER) do
 		local t = TankConfig.TURRETS[id]
 		table.insert(turretItems, { id = id, label = string.format("T%d · %s", t.tier, t.label) })
 	end
-	addButtonGrid(turretItems, 2, 6, turretButtons, function(id)
+	addButtonGrid(turretItems, 2, 5, turretButtons, function(id)
 		draftLoadout.turret = id
 	end)
 
-	pointsRemainingLbl = addSectionTitle("STATPOINTS LEFT: 0 / 15", 7)
+	pointsRemainingLbl = addSectionTitle("STATPOINTS LEFT: 0 / 15", 6)
 
-	-- Stat rows (+/-)
 	for idx, entry in ipairs(TankConfig.STAT_ORDER) do
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, -8, 0, 30)
@@ -643,7 +735,6 @@ function LoadoutUI.Init()
 		end)
 	end
 
-	-- Close button (changes apply instantaneously)
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Size = UDim2.new(1, -28, 0, 38)
 	closeBtn.Position = UDim2.new(0, 14, 1, -48)
@@ -680,7 +771,7 @@ function LoadoutUI.Init()
 
 		local panel = Instance.new("Frame")
 		panel.Name = "AdminPanel"
-		panel.Size = UDim2.fromOffset(250, 418)
+		panel.Size = UDim2.fromOffset(250, 372)
 		panel.Position = UDim2.new(1, -266, 0, 110)
 		panel.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
 		panel.BackgroundTransparency = 0.04
@@ -738,7 +829,6 @@ function LoadoutUI.Init()
 		addAdminBtn("Clear All Bots", 190, Color3.fromRGB(82, 92, 112), "ClearBots")
 		addAdminBtn("Reset Arena Walls", 232, Color3.fromRGB(48, 178, 124), "ResetWalls")
 
-		-- Global Speed controls for all players & bots
 		local speedRow = Instance.new("Frame")
 		speedRow.Size = UDim2.new(1, -24, 0, 34)
 		speedRow.Position = UDim2.fromOffset(12, 278)
@@ -790,27 +880,24 @@ function LoadoutUI.Init()
 			Remotes.Get("AdminAction"):FireServer("SpeedUp")
 		end)
 
-		local mlBtn = Instance.new("TextButton")
-		mlBtn.Name = "MouseLockToggle"
-		mlBtn.Size = UDim2.new(1, -24, 0, 34)
-		mlBtn.Position = UDim2.fromOffset(12, 322)
-		mlBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
-		mlBtn.Text = "3P MouseLock: ON"
-		mlBtn.TextColor3 = Color3.new(1, 1, 1)
-		mlBtn.Font = Enum.Font.GothamBold
-		mlBtn.TextSize = 12
-		mlBtn.BorderSizePixel = 0
-		mlBtn.Parent = panel
-		makeCorner(mlBtn, 7)
-		mlBtn.MouseButton1Click:Connect(function()
-			TankCamera.SetThirdPersonMouseLock(not TankCamera.GetThirdPersonMouseLock())
+		local camBtn = Instance.new("TextButton")
+		camBtn.Name = "CamDebugToggle"
+		camBtn.Size = UDim2.new(1, -24, 0, 34)
+		camBtn.Position = UDim2.fromOffset(12, 322)
+		camBtn.BackgroundColor3 = Color3.fromRGB(58, 96, 128)
+		camBtn.Text = "Camera: 1P Only"
+		camBtn.TextColor3 = Color3.new(1, 1, 1)
+		camBtn.Font = Enum.Font.GothamBold
+		camBtn.TextSize = 12
+		camBtn.BorderSizePixel = 0
+		camBtn.Parent = panel
+		makeCorner(camBtn, 7)
+		camBtn.MouseButton1Click:Connect(function()
+			TankCamera.SetThirdPersonDebug(not TankCamera.GetThirdPersonDebug())
 		end)
-		adminMouseLockBtn = mlBtn
-
-		adminEntityModeBtn = addAdminBtn("Mode: Tank -> Character", 364, Color3.fromRGB(162, 86, 224), "ToggleEntityMode")
+		adminCamDebugBtn = camBtn
 	end
 
-	-- Keybinds: B = Loadout drawer, J = Admin panel, Alt = toggle third-person mouse lock
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
@@ -819,10 +906,6 @@ function LoadoutUI.Init()
 			setDrawerOpen(not drawerOpen)
 		elseif input.KeyCode == Enum.KeyCode.J and adminFrame then
 			setAdminOpen(not adminOpen)
-		elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
-			if not drawerOpen and not adminOpen then
-				TankCamera.SetThirdPersonMouseLock(not TankCamera.GetThirdPersonMouseLock())
-			end
 		end
 	end)
 

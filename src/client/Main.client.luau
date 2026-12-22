@@ -197,6 +197,34 @@ Remotes.Get("EffectFX").OnClientEvent:Connect(function(fx)
 		spawnSparkFlash(fx.position, 2.0, r * 0.65, Color3.fromRGB(255, 152, 64), 0.22)
 		spawnDustPuff(fx.position, 3.0, r, Color3.fromRGB(82, 78, 74), 0.55, 0.25)
 		spawnDebrisBurst(fx.position, Color3.fromRGB(128, 124, 118), 10, 42)
+	elseif kind == "AirSlam" then
+		local landPos: Vector3 = fx.position
+		local r = (fx.radius or 15) * 2
+		-- Expanding tactical ground shockwave disc
+		local ring = Instance.new("Part")
+		ring.Shape = Enum.PartType.Cylinder
+		ring.Size = Vector3.new(0.45, 3.0, 3.0)
+		ring.CFrame = CFrame.new(landPos + Vector3.new(0, 0.25, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		ring.Color = fx.color or Color3.fromRGB(228, 184, 108)
+		ring.Material = Enum.Material.Neon
+		ring.Transparency = 0.25
+		ring.Anchored = true
+		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CastShadow = false
+		ring.Parent = workspace
+		TweenService:Create(ring, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.15, r, r),
+			Transparency = 1,
+		}):Play()
+		Debris:AddItem(ring, 0.36)
+
+		if typeof(fx.airOrigin) == "Vector3" then
+			spawnTracerBeam(fx.airOrigin, landPos, Color3.fromRGB(230, 218, 190), 1.4, 0.22)
+		end
+		spawnDustPuff(landPos + Vector3.new(0, 0.8, 0), 3.0, r * 0.72, Color3.fromRGB(142, 138, 132), 0.42, 0.32)
+		spawnDebrisBurst(landPos + Vector3.new(0, 0.6, 0), Color3.fromRGB(132, 128, 122), 12, 46)
+		TankCamera.AddShake(0.45)
 	elseif kind == "TankExplode" then
 		spawnSparkFlash(fx.position, 2.2, 9.0, Color3.fromRGB(255, 140, 56), 0.25)
 		spawnDustPuff(fx.position, 3.0, 14.0, Color3.fromRGB(76, 74, 72), 0.55, 0.25)
