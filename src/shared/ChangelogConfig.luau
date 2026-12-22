@@ -3,9 +3,16 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.012"
+ChangelogConfig.CurrentVersion = "v0.013"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.013",
+		date = "22-12-2026",
+		notes = {
+			"Added a live Tank / Character Mode toggle in the Admin panel so you can compare playing as your Roblox character with handheld blasters in the exact same arena.",
+		},
+	},
 	{
 		version = "v0.012",
 		date = "22-12-2026",

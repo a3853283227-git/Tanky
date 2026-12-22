@@ -55,9 +55,11 @@ export type BuiltTank = {
 	turretBaseY: number,
 	seat: Seat,
 	muzzles: { Attachment },
+	entityMode: string,
 }
 
-function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnCFrame: CFrame): BuiltTank
+function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnCFrame: CFrame, entityMode: string?): BuiltTank
+	local mode = entityMode or "Tank"
 	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
 	local armorScale = 0.88 + loadout.stats.Armor * 0.06
 	local barrelRadius = 0.45 + loadout.stats.BulletSize * 0.1
@@ -75,7 +77,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	local chassisHeight = 2.0
 	local chassisW = 6.2 * armorScale
 	local chassisL = 7.4 * armorScale
-	local collisionDiameter = 6.4 * armorScale
+	local collisionDiameter = if mode == "Character" then (3.6 * armorScale) else (6.4 * armorScale)
 
 	local chassis = makePart({
 		name = "Chassis",
@@ -105,9 +107,9 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 	collider.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.05, 1, 1)
 	weld(chassis, collider)
 
-	-- Unified gap-free arcade hitbox covering full hull, turret & commander height (non-colliding, queryable for crisp aiming & hitscan)
-	local hitboxHeight = 5.2
-	local hitboxDiameter = 7.0 * armorScale
+	-- Unified gap-free arcade hitbox covering full hull/character height
+	local hitboxHeight = if mode == "Character" then 5.8 else 5.2
+	local hitboxDiameter = if mode == "Character" then (4.4 * armorScale) else (7.0 * armorScale)
 	local hitbox = makePart({
 		name = "TankHitbox",
 		size = Vector3.new(hitboxHeight, hitboxDiameter, hitboxDiameter),
@@ -167,6 +169,159 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 
 	local hullType = loadout.hull
 	local turretBaseY = 1.15
+
+	-- CHARACTER SHOOTER MODE: upright Roblox character + sleek arcade handheld/shoulder blaster (same movement & weapons!)
+	if mode == "Character" then
+		turretBaseY = 2.0
+
+		-- Subtle team-colored movement gear ring under feet
+		local ringColor = if hullType == "Hover" or hullType == "Rubber" then palette.accent else palette.primary
+		local gearDisc = makePart({
+			name = "CharacterGearRing",
+			size = Vector3.new(0.22, 3.2, 3.2),
+			cframe = hullCF * CFrame.new(0, -0.82, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			color = ringColor,
+			shape = Enum.PartType.Cylinder,
+			material = if hullType == "Hover" then Enum.Material.Neon else Enum.Material.SmoothPlastic,
+			parent = model,
+		})
+		weld(hullPivot, gearDisc)
+
+		local turretCF = rootCF * CFrame.new(0, turretBaseY, 0) * CFrame.Angles(0, initialYaw, 0)
+		local turretPivot = makePart({
+			name = "TurretPivot",
+			size = Vector3.new(1, 1, 1),
+			cframe = turretCF,
+			color = palette.primary,
+			transparency = 1,
+			parent = model,
+		})
+
+		local turretMotor = Instance.new("Motor6D")
+		turretMotor.Name = "TurretMotor"
+		turretMotor.Part0 = chassis
+		turretMotor.Part1 = turretPivot
+		turretMotor.C0 = CFrame.new(0, turretBaseY, 0) * CFrame.Angles(0, initialYaw, 0)
+		turretMotor.C1 = CFrame.new()
+		turretMotor.Parent = chassis
+
+		model:SetAttribute("TurretYaw", initialYaw)
+		model:SetAttribute("HullYaw", initialYaw)
+
+		-- Seat kept disabled as a clean reference anchor (character welds upright in TankManager)
+		local seat = Instance.new("Seat")
+		seat.Name = "CommanderSeat"
+		seat.Size = Vector3.new(2, 0.4, 2)
+		seat.CFrame = turretCF * CFrame.new(0, 0, 0)
+		seat.Transparency = 1
+		seat.CanCollide = false
+		seat.Massless = true
+		seat.Disabled = true
+		seat.Parent = model
+		weld(turretPivot, seat)
+
+		-- Team glow backpack strip
+		local pack = makePart({
+			name = "TeamPack",
+			size = Vector3.new(1.5, 1.4, 0.55),
+			cframe = turretCF * CFrame.new(0, 0.45, 0.85),
+			color = palette.secondary,
+			parent = model,
+		})
+		weld(turretPivot, pack)
+
+		local packLight = makePart({
+			name = "TeamLight",
+			size = Vector3.new(1.1, 0.3, 0.2),
+			cframe = turretCF * CFrame.new(0, 0.55, 1.15),
+			color = palette.shot,
+			material = Enum.Material.Neon,
+			parent = model,
+		})
+		weld(turretPivot, packLight)
+
+		-- Handheld / side-mounted arcade blaster aligned to turret aim
+		local muzzles: { Attachment } = {}
+		local gunRad = math.clamp(barrelRadius * 0.62, 0.25, 0.55)
+		local function addBlaster(offsetX: number, length: number, rad: number, tiltUpRad: number?, isBox: boolean?, ringColorOverride: Color3?)
+			local tilt = tiltUpRad or 0
+			local baseCF = turretCF * CFrame.new(offsetX, 0.45, -0.4) * CFrame.Angles(tilt, 0, 0)
+			local body = makePart({
+				name = "BlasterBody",
+				size = Vector3.new(rad * 2.2, rad * 2.2, 1.4),
+				cframe = baseCF * CFrame.new(0, 0, -0.5),
+				color = palette.primary,
+				parent = model,
+			})
+			weld(turretPivot, body)
+
+			local barrelPart: Part
+			if isBox then
+				barrelPart = makePart({
+					name = "Barrel",
+					size = Vector3.new(rad * 1.9, rad * 1.9, length),
+					cframe = baseCF * CFrame.new(0, 0, -1.0 - length * 0.5),
+					color = BARREL_COLOR,
+					parent = model,
+				})
+			else
+				barrelPart = makePart({
+					name = "Barrel",
+					size = Vector3.new(length, rad * 1.8, rad * 1.8),
+					cframe = baseCF * CFrame.new(0, 0, -1.0 - length * 0.5) * CFrame.Angles(0, math.rad(90), 0),
+					color = BARREL_COLOR,
+					shape = Enum.PartType.Cylinder,
+					parent = model,
+				})
+			end
+			weld(turretPivot, barrelPart)
+
+			local ring = makePart({
+				name = "MuzzleRing",
+				size = Vector3.new(0.4, rad * 2.3, rad * 2.3),
+				cframe = baseCF * CFrame.new(0, 0, -1.0 - length - 0.1) * CFrame.Angles(0, math.rad(90), 0),
+				color = ringColorOverride or palette.accent,
+				shape = Enum.PartType.Cylinder,
+				parent = model,
+			})
+			weld(turretPivot, ring)
+
+			local att = Instance.new("Attachment")
+			att.Name = "Muzzle"
+			att.Parent = turretPivot
+			att.WorldCFrame = baseCF * CFrame.new(0, 0, -1.0 - length - 0.45)
+			table.insert(muzzles, att)
+		end
+
+		local tType = loadout.turret
+		if tType == "Twin" then
+			addBlaster(-1.45, 2.5, gunRad * 0.85)
+			addBlaster(1.45, 2.5, gunRad * 0.85)
+		elseif tType == "Ricochet" then
+			addBlaster(1.45, 2.7, gunRad, 0, false, palette.accent)
+		elseif tType == "Drill" then
+			addBlaster(1.45, 2.4, gunRad * 1.15, 0, false, palette.accent)
+		elseif tType == "Mortar" then
+			addBlaster(1.45, 2.2, gunRad * 1.35, math.rad(24), false, palette.accent)
+		elseif tType == "Builder" then
+			addBlaster(1.45, 2.5, gunRad * 1.1, 0, true, palette.accent)
+		else
+			addBlaster(1.45, 2.9, gunRad, 0, false, palette.primary)
+		end
+
+		return {
+			model = model,
+			chassis = chassis,
+			hullPivot = hullPivot,
+			hullMotor = hullMotor,
+			turretPivot = turretPivot,
+			turretMotor = turretMotor,
+			turretBaseY = turretBaseY,
+			seat = seat,
+			muzzles = muzzles,
+			entityMode = mode,
+		}
+	end
 
 	if hullType == "Treads" then
 		local body = makePart({
@@ -535,6 +690,7 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 		turretBaseY = turretBaseY,
 		seat = seat,
 		muzzles = muzzles,
+		entityMode = mode,
 	}
 end
 

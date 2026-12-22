@@ -51,6 +51,7 @@ local adminStatusLbl: TextLabel? = nil
 local adminModeBtn: TextButton? = nil
 local adminSpeedLbl: TextButton? = nil
 local adminMouseLockBtn: TextButton? = nil
+local adminEntityModeBtn: TextButton? = nil
 
 local shapeButtons: { [string]: TextButton } = {}
 local hullButtons: { [string]: TextButton } = {}
@@ -252,6 +253,11 @@ function LoadoutUI.UpdateHUD()
 		local locked = TankCamera.GetThirdPersonMouseLock()
 		adminMouseLockBtn.Text = if locked then "3P MouseLock: ON" else "3P MouseLock: OFF (RMB Orbit)"
 		adminMouseLockBtn.BackgroundColor3 = if locked then Color3.fromRGB(56, 152, 245) else Color3.fromRGB(92, 102, 122)
+	end
+	if adminEntityModeBtn then
+		local eMode = (ReplicatedStorage:GetAttribute("EntityMode") :: string?) or "Tank"
+		adminEntityModeBtn.Text = if eMode == "Tank" then "Mode: Tank -> Character" else "Mode: Character -> Tank"
+		adminEntityModeBtn.BackgroundColor3 = if eMode == "Tank" then Color3.fromRGB(162, 86, 224) else Color3.fromRGB(48, 178, 124)
 	end
 end
 
@@ -677,7 +683,7 @@ function LoadoutUI.Init()
 
 		local panel = Instance.new("Frame")
 		panel.Name = "AdminPanel"
-		panel.Size = UDim2.fromOffset(250, 376)
+		panel.Size = UDim2.fromOffset(250, 418)
 		panel.Position = UDim2.new(1, -266, 0, 110)
 		panel.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
 		panel.BackgroundTransparency = 0.05
@@ -803,6 +809,8 @@ function LoadoutUI.Init()
 			TankCamera.SetThirdPersonMouseLock(not TankCamera.GetThirdPersonMouseLock())
 		end)
 		adminMouseLockBtn = mlBtn
+
+		adminEntityModeBtn = addAdminBtn("Mode: Tank -> Character", 364, Color3.fromRGB(162, 86, 224), "ToggleEntityMode")
 	end
 
 	-- Keybinds: B = Loadout drawer, J = Admin panel, Alt = toggle third-person mouse lock

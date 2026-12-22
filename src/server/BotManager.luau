@@ -287,6 +287,9 @@ function BotManager.Init()
 		elseif action == "SpeedReset" then
 			globalSpeedMult = 1.0
 			ReplicatedStorage:SetAttribute("GlobalSpeedMult", globalSpeedMult)
+		elseif action == "ToggleEntityMode" then
+			local curMode = TankManager.GetEntityMode()
+			TankManager.SetEntityMode(if curMode == "Tank" then "Character" else "Tank")
 		end
 	end)
 
