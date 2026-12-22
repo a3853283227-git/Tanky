@@ -426,8 +426,8 @@ function TankBuilder.Build(loadout: TankConfig.Loadout, teamName: string, spawnC
 
 		local att = Instance.new("Attachment")
 		att.Name = "Muzzle"
-		att.WorldCFrame = baseCF * CFrame.new(0, 0, -length - 0.65)
 		att.Parent = turretPivot
+		att.WorldCFrame = baseCF * CFrame.new(0, 0, -length - 0.65)
 		table.insert(muzzles, att)
 	end
 

@@ -235,10 +235,10 @@ function LoadoutUI.Init()
 	redScoreLbl.TextSize = 20
 	redScoreLbl.Parent = topBar
 
-	-- 2. TOP LEFT: LEVEL + LOADOUT KNOP
+	-- 2. TOP LEFT: LEVEL + LOADOUT KNOP (onder Roblox topbar)
 	local topLeft = Instance.new("Frame")
 	topLeft.Size = UDim2.fromOffset(180, 68)
-	topLeft.Position = UDim2.fromOffset(16, 16)
+	topLeft.Position = UDim2.fromOffset(16, 68)
 	topLeft.BackgroundTransparency = 1
 	topLeft.Parent = screenGui
 

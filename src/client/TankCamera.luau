@@ -55,6 +55,10 @@ function TankCamera.GetYaw(): number
 	return yaw
 end
 
+function TankCamera.SetYaw(newYaw: number)
+	yaw = newYaw
+end
+
 function TankCamera.GetAimPos(): Vector3
 	return lastAimPos
 end

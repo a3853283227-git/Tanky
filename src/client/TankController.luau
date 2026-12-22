@@ -24,6 +24,7 @@ local isFiring = false
 local lastFireTime = 0
 local lastAimSync = 0
 local lastJumpTime = 0
+local lastBounceTime = 0
 local externalImpulse = Vector3.zero
 
 local function getMyTank(): Model?
@@ -116,6 +117,7 @@ function TankController.Step(dt: number)
 		externalImpulse = Vector3.zero
 		if tank and tank.PrimaryPart then
 			hullForward = safeUnit(projectOnPlane(tank.PrimaryPart.CFrame.LookVector, Vector3.new(0, 1, 0)), Vector3.new(0, 0, -1))
+			TankCamera.SetYaw(math.atan2(-hullForward.X, -hullForward.Z))
 		end
 	end
 
@@ -233,9 +235,10 @@ function TankController.Step(dt: number)
 	end
 
 	-- Rubber-romp muurstuiters!
-	if hull.bounceFactor > 0 and desiredVel.Magnitude > 8 then
+	if hull.bounceFactor > 0 and desiredVel.Magnitude > 8 and (os.clock() - lastBounceTime) >= 0.25 then
 		local hit = workspace:Raycast(curPos, desiredVel.Unit * 4.5, params)
 		if hit and hit.Normal.Y < 0.5 then
+			lastBounceTime = os.clock()
 			local reflected = desiredVel - 2 * desiredVel:Dot(hit.Normal) * hit.Normal
 			externalImpulse += reflected.Unit * (derived.moveSpeed * hull.bounceFactor)
 			TankCamera.AddShake(0.35)

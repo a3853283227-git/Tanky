@@ -3,3 +3,6 @@
 *.rbxl.lock
 *.rbxlx.lock
 .DS_Store
+.agents/
+.agents/studio.lock
+.agents/active-tasks.md
