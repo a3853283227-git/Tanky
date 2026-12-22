@@ -3,9 +3,17 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.005"
+ChangelogConfig.CurrentVersion = "v0.006"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.006",
+		date = "22-12-2026",
+		notes = {
+			"Made shots much faster with crisp arcade tracers so hits land almost immediately.",
+			"Upgraded walls to carve out bite-sized voxel chunks on every hit instead of disappearing whole after 2 shots.",
+		},
+	},
 	{
 		version = "v0.005",
 		date = "22-12-2026",

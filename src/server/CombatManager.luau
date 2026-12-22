@@ -1,5 +1,5 @@
 --!strict
--- CombatManager.luau: Server-authoritative arcade projectielen, muursloop, stuiteren, boren, mortier-AoE, blok-schieter en kogel-vs-kogel botsingen.
+-- CombatManager.luau: Fast server-authoritative arcade projectiles, voxel wall carving, ricochets, piercing, mortar AoE, and bullet collisions.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,10 +15,11 @@ type ActiveProjectile = {
 	part: Part,
 	owner: TankManager.PlayerRecord,
 	position: Vector3,
+	startPos: Vector3,
 	velocity: Vector3,
 	radius: number,
+	carveRadius: number,
 	damage: number,
-	wallDamage: number,
 	knockback: number,
 	gravity: number,
 	bouncesLeft: number,
@@ -33,6 +34,19 @@ local CombatManager = {}
 local projectilesFolder: Folder
 local activeProjectiles: { ActiveProjectile } = {}
 
+local function fireTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thickness: number)
+	if (toPos - fromPos).Magnitude < 1 then
+		return
+	end
+	Remotes.Get("EffectFX"):FireAllClients({
+		kind = "Tracer",
+		fromPos = fromPos,
+		toPos = toPos,
+		color = color,
+		thickness = thickness,
+	})
+end
+
 local function explodeSplash(proj: ActiveProjectile, center: Vector3)
 	local r = proj.splashRadius
 	if r <= 0 then
@@ -46,26 +60,10 @@ local function explodeSplash(proj: ActiveProjectile, center: Vector3)
 		color = proj.part.Color,
 	})
 
-	-- Sloop nabije muren
-	local arena = workspace:FindFirstChild("TankyArena")
-	if arena then
-		for _, folderName in ipairs({ "DestructibleWalls", "TempWalls" }) do
-			local f = arena:FindFirstChild(folderName)
-			if f then
-				for _, child in ipairs(f:GetChildren()) do
-					if child:IsA("BasePart") then
-						local dist = (child.Position - center).Magnitude
-						if dist <= r then
-							local falloff = 1 - (dist / r) * 0.55
-							ArenaManager.DamageBlock(child, proj.wallDamage * falloff, child.Position)
-						end
-					end
-				end
-			end
-		end
-	end
+	-- Carve a chunky voxel crater out of nearby walls
+	ArenaManager.CarveImpact(center, math.clamp(r * 0.52, 4.0, 9.0), nil, Vector3.new(0, 1, 0))
 
-	-- Schade aan vijandelijke tanks in de straal
+	-- Damage enemy tanks in splash radius
 	local tanksFolder = workspace:FindFirstChild("TankyTanks")
 	if tanksFolder then
 		for _, model in ipairs(tanksFolder:GetChildren()) do
@@ -96,11 +94,24 @@ local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, d
 	local tDef = derived.turret
 	local rad = derived.bulletRadius
 
+	local vel = direction.Unit * tDef.speed
+	if tDef.id == "Mortar" then
+		vel = (direction.Unit + Vector3.new(0, 0.48, 0)).Unit * tDef.speed
+	end
+
 	local p = Instance.new("Part")
 	p.Name = "ArcadeShot"
-	p.Shape = if tDef.buildsCover then Enum.PartType.Block else Enum.PartType.Ball
-	p.Size = Vector3.new(rad * 2, rad * 2, rad * 2)
-	p.CFrame = CFrame.new(origin)
+	if tDef.buildsCover then
+		p.Shape = Enum.PartType.Block
+		p.Size = Vector3.new(rad * 1.8, rad * 1.8, rad * 1.8)
+		p.CFrame = CFrame.new(origin)
+	else
+		-- Sleek fast arcade bolt aligned along velocity
+		local boltLen = math.clamp(tDef.speed * 0.016, 2.2, 8.0)
+		p.Shape = Enum.PartType.Block
+		p.Size = Vector3.new(rad * 1.1, rad * 1.1, boltLen)
+		p.CFrame = CFrame.lookAt(origin, origin + vel)
+	end
 	p.Color = palette.shot
 	p.Material = Enum.Material.Neon
 	p.Anchored = true
@@ -108,27 +119,30 @@ local function spawnProjectile(rec: TankManager.PlayerRecord, origin: Vector3, d
 	p.CastShadow = false
 	p.Parent = projectilesFolder
 
-	local vel = direction.Unit * tDef.speed
-	if tDef.id == "Mortar" then
-		-- Extra boogje omhoog bij mortier
-		vel = (direction.Unit + Vector3.new(0, 0.52, 0)).Unit * tDef.speed
+	-- Carve radius scales smoothly with BulletSize and turret wall power (small crisp bite per hit)
+	local baseCarve = 2.0 + rad * 0.85
+	if tDef.id == "Ricochet" then
+		baseCarve = 1.65
+	elseif tDef.id == "Drill" then
+		baseCarve = 2.8 + rad * 0.7
 	end
 
 	table.insert(activeProjectiles, {
 		part = p,
 		owner = rec,
 		position = origin,
+		startPos = origin,
 		velocity = vel,
 		radius = rad,
+		carveRadius = baseCarve,
 		damage = derived.damage,
-		wallDamage = derived.wallDamage,
 		knockback = derived.knockback,
 		gravity = tDef.gravity,
 		bouncesLeft = tDef.bounces,
 		pierceLeft = tDef.pierceWalls,
 		splashRadius = tDef.splashRadius,
 		buildsCover = tDef.buildsCover,
-		life = 4.0,
+		life = 2.5,
 	})
 end
 
@@ -175,7 +189,7 @@ function CombatManager.Init()
 	end)
 
 	RunService.Heartbeat:Connect(function(dt)
-		-- 1. Simuleer alle actieve projectielen via raycast-stappen
+		-- 1. Simulate all active projectiles via raycast steps
 		for i = #activeProjectiles, 1, -1 do
 			local proj = activeProjectiles[i]
 			proj.life -= dt
@@ -206,7 +220,10 @@ function CombatManager.Init()
 				local hitPos = result.Position
 				local hitNormal = result.Normal
 
-				-- Check of we een vijandelijke tank raken
+				-- Flash crisp tracer streak on hit so ultra-fast shots read clearly
+				fireTracer(proj.startPos, hitPos, proj.part.Color, math.clamp(proj.radius * 0.45, 0.25, 0.8))
+
+				-- Check if we hit an enemy tank
 				local targetRec = TankManager.GetRecordFromPart(hitPart)
 				if targetRec then
 					if targetRec.team ~= proj.owner.team then
@@ -221,7 +238,7 @@ function CombatManager.Init()
 					end
 				end
 
-				-- Check of we een muur / terrein raken
+				-- Check wall / terrain hit
 				local isDestructible = hitPart:GetAttribute("Destructible") == true
 
 				if proj.buildsCover then
@@ -234,20 +251,22 @@ function CombatManager.Init()
 				if proj.bouncesLeft > 0 then
 					proj.bouncesLeft -= 1
 					if isDestructible then
-						ArenaManager.DamageBlock(hitPart, proj.wallDamage, hitPos)
+						ArenaManager.CarveImpact(hitPos, proj.carveRadius, hitPart, proj.velocity.Unit)
 					end
 					proj.velocity = proj.velocity - 2 * proj.velocity:Dot(hitNormal) * hitNormal
 					proj.position = hitPos + hitNormal * 0.4
-					proj.part.CFrame = CFrame.new(proj.position)
+					proj.startPos = proj.position
+					proj.part.CFrame = CFrame.lookAt(proj.position, proj.position + proj.velocity)
 					continue
 				end
 
 				if isDestructible then
-					ArenaManager.DamageBlock(hitPart, proj.wallDamage, hitPos)
+					ArenaManager.CarveImpact(hitPos, proj.carveRadius, hitPart, proj.velocity.Unit)
 					if proj.pierceLeft > 0 then
 						proj.pierceLeft -= 1
-						proj.position = hitPos + proj.velocity.Unit * (TankConfig.BLOCK_SIZE * 0.6)
-						proj.part.CFrame = CFrame.new(proj.position)
+						proj.position = hitPos + proj.velocity.Unit * 2.4
+						proj.startPos = proj.position
+						proj.part.CFrame = CFrame.lookAt(proj.position, proj.position + proj.velocity)
 						continue
 					end
 				end
@@ -268,10 +287,14 @@ function CombatManager.Init()
 			end
 
 			proj.position = nextPos
-			proj.part.CFrame = CFrame.new(nextPos)
+			if proj.buildsCover then
+				proj.part.CFrame = CFrame.new(nextPos)
+			else
+				proj.part.CFrame = CFrame.lookAt(nextPos, nextPos + proj.velocity)
+			end
 		end
 
-		-- 2. Kogel-vs-kogel botsingen (grote kogels kunnen vijandelijke schoten blokkeren!)
+		-- 2. Bullet-vs-bullet collisions
 		local toRemove: { [number]: boolean } = {}
 		for a = 1, #activeProjectiles do
 			if toRemove[a] then
@@ -286,7 +309,6 @@ function CombatManager.Init()
 				if pa.owner.team ~= pb.owner.team then
 					local dist = (pa.position - pb.position).Magnitude
 					if dist <= (pa.radius + pb.radius) * 1.15 then
-						-- Grotere kogel wint (of beide verdwijnen bij gelijke grootte)
 						if pa.radius > pb.radius * 1.25 then
 							toRemove[b] = true
 						elseif pb.radius > pa.radius * 1.25 then

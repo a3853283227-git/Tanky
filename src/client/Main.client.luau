@@ -1,5 +1,5 @@
 --!strict
--- Main.client.luau: Start client-camera, tankbesturing, loadout-UI en arcade visuele effecten.
+-- Main.client.luau: Boots client camera, tank controller, HUD/admin UI, tracers, and voxel debris FX.
 
 local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,6 +32,31 @@ local function spawnPopSphere(pos: Vector3, startSize: number, endSize: number, 
 	Debris:AddItem(p, duration + 0.05)
 end
 
+local function spawnTracer(fromPos: Vector3, toPos: Vector3, color: Color3, thickness: number)
+	local diff = toPos - fromPos
+	local len = diff.Magnitude
+	if len < 0.5 then
+		return
+	end
+	local beam = Instance.new("Part")
+	beam.Name = "ShotTracer"
+	beam.Size = Vector3.new(thickness, thickness, len)
+	beam.CFrame = CFrame.lookAt(fromPos + diff * 0.5, toPos)
+	beam.Color = color
+	beam.Material = Enum.Material.Neon
+	beam.Transparency = 0.25
+	beam.Anchored = true
+	beam.CanCollide = false
+	beam.CastShadow = false
+	beam.Parent = workspace
+
+	TweenService:Create(beam, TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(thickness * 0.15, thickness * 0.15, len),
+		Transparency = 1,
+	}):Play()
+	Debris:AddItem(beam, 0.12)
+end
+
 local function spawnDebrisBurst(pos: Vector3, color: Color3, count: number, speed: number)
 	for _ = 1, count do
 		local chunk = Instance.new("Part")
@@ -53,6 +78,25 @@ local function spawnDebrisBurst(pos: Vector3, color: Color3, count: number, spee
 	end
 end
 
+local function spawnCarvedChunks(chunks: { Vector3 }, color: Color3, impactDir: Vector3)
+	local pushDir = if impactDir.Magnitude > 0.01 then impactDir.Unit else Vector3.new(0, 1, 0)
+	for _, pos in ipairs(chunks) do
+		local chunk = Instance.new("Part")
+		local s = 1.35 + math.random() * 0.55
+		chunk.Size = Vector3.new(s, s, s)
+		chunk.CFrame = CFrame.new(pos)
+		chunk.Color = color
+		chunk.Material = Enum.Material.SmoothPlastic
+		chunk.CanCollide = false
+		chunk.Parent = workspace
+
+		local jitter = Vector3.new((math.random() - 0.5) * 26, 12 + math.random() * 18, (math.random() - 0.5) * 26)
+		chunk.AssemblyLinearVelocity = pushDir * (22 + math.random() * 16) + jitter
+		chunk.AssemblyAngularVelocity = Vector3.new(math.random(-11, 11), math.random(-11, 11), math.random(-11, 11))
+		Debris:AddItem(chunk, 1.35)
+	end
+end
+
 TankCamera.Init()
 TankController.Init()
 LoadoutUI.Init()
@@ -67,14 +111,16 @@ Remotes.Get("EffectFX").OnClientEvent:Connect(function(fx)
 	end
 	local kind = fx.kind
 	if kind == "MuzzleFlash" then
-		spawnPopSphere(fx.position, 1.2, 3.2, fx.color or Color3.new(1, 0.9, 0.4), 0.14)
+		spawnPopSphere(fx.position, 1.2, 3.2, fx.color or Color3.new(1, 0.9, 0.4), 0.12)
+	elseif kind == "Tracer" then
+		spawnTracer(fx.fromPos, fx.toPos, fx.color or Color3.new(1, 1, 1), fx.thickness or 0.4)
 	elseif kind == "Impact" then
-		spawnPopSphere(fx.position, 0.8, 3.5, fx.color or Color3.new(1, 1, 1), 0.18)
-	elseif kind == "BlockHit" then
-		spawnDebrisBurst(fx.position, fx.color or Color3.new(0.8, 0.8, 0.8), 3, 22)
-	elseif kind == "BlockBreak" then
-		spawnPopSphere(fx.position, 2.0, 8.5, fx.color or Color3.new(1, 1, 1), 0.25)
-		spawnDebrisBurst(fx.position, fx.color or Color3.new(0.85, 0.85, 0.9), 8, 36)
+		spawnPopSphere(fx.position, 0.8, 3.2, fx.color or Color3.new(1, 1, 1), 0.14)
+	elseif kind == "WallCarve" then
+		spawnPopSphere(fx.position, 1.4, 5.2, fx.color or Color3.new(1, 1, 1), 0.16)
+		if typeof(fx.chunks) == "table" then
+			spawnCarvedChunks(fx.chunks, fx.color or Color3.new(0.85, 0.85, 0.9), fx.direction or Vector3.new(0, 1, 0))
+		end
 	elseif kind == "Explosion" then
 		local r = (fx.radius or 12) * 2
 		spawnPopSphere(fx.position, 2.5, r, fx.color or Color3.fromRGB(255, 160, 60), 0.35)

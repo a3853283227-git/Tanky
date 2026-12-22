@@ -1,5 +1,5 @@
 --!strict
--- ArenaManager.luau: Bouwt een symmetrische arcade-arena met sloopbare blok-muren en een 5-minuten map-reset.
+-- ArenaManager.luau: Symmetrical arcade arena with lazy-subdividing destructible voxel walls and 5-minute reset.
 
 local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,6 +13,10 @@ local ArenaManager = {}
 local arenaFolder: Folder
 local wallsFolder: Folder
 local tempWallsFolder: Folder
+
+local SUB_DIV = 3 -- Splits 6x6x6 wall blocks into 3x3x3 = 27 mini blocks (2x2x2 studs) on first impact
+local MINI_SIZE = TankConfig.BLOCK_SIZE / SUB_DIV
+local LARGE_BLOCK_BOUND_RADIUS = TankConfig.BLOCK_SIZE * 0.87
 
 local BLOCK_COLORS = {
 	Standard = Color3.fromRGB(224, 228, 238),
@@ -35,19 +39,29 @@ local function makeAnchoredPart(name: string, size: Vector3, cframe: CFrame, col
 	return p
 end
 
-local function createDestructibleBlock(gridX: number, gridY: number, gridZ: number, hp: number, color: Color3, parent: Instance)
+local function createDestructibleBlock(gridX: number, gridY: number, gridZ: number, color: Color3, parent: Instance)
 	local bs = TankConfig.BLOCK_SIZE
 	local pos = Vector3.new(gridX * bs, (gridY - 0.5) * bs, gridZ * bs)
-	local p = makeAnchoredPart("WallBlock", Vector3.new(bs - 0.12, bs - 0.12, bs - 0.12), CFrame.new(pos), color, parent)
+	local p = makeAnchoredPart("WallBlock", Vector3.new(bs - 0.08, bs - 0.08, bs - 0.08), CFrame.new(pos), color, parent)
 	p:SetAttribute("Destructible", true)
-	p:SetAttribute("MaxHP", hp)
-	p:SetAttribute("HP", hp)
+	p:SetAttribute("IsMini", false)
 	p:SetAttribute("BaseColor", color)
 	return p
 end
 
--- Spiegelt elk muurblok over X én Z voor gegarandeerd eerlijke PvP-symmetrie
-local function addMirroredStack(gx: number, gz: number, height: number, hp: number, color: Color3)
+local function createMiniBlock(pos: Vector3, color: Color3, parent: Instance, isTemp: boolean): Part
+	local p = makeAnchoredPart("WallMini", Vector3.new(MINI_SIZE - 0.06, MINI_SIZE - 0.06, MINI_SIZE - 0.06), CFrame.new(pos), color, parent)
+	p:SetAttribute("Destructible", true)
+	p:SetAttribute("IsMini", true)
+	p:SetAttribute("BaseColor", color)
+	if isTemp then
+		Debris:AddItem(p, 14)
+	end
+	return p
+end
+
+-- Mirrors every wall stack across X and Z for guaranteed PvP symmetry
+local function addMirroredStack(gx: number, gz: number, height: number, color: Color3)
 	local coords = {
 		{ gx, gz },
 		{ -gx, -gz },
@@ -63,7 +77,7 @@ local function addMirroredStack(gx: number, gz: number, height: number, hp: numb
 		if not seen[key] then
 			seen[key] = true
 			for y = 1, height do
-				createDestructibleBlock(c[1], y, c[2], hp, color, wallsFolder)
+				createDestructibleBlock(c[1], y, c[2], color, wallsFolder)
 			end
 		end
 	end
@@ -73,31 +87,30 @@ function ArenaManager.BuildDestructibleWalls()
 	wallsFolder:ClearAllChildren()
 	tempWallsFolder:ClearAllChildren()
 
-	-- Centrale 4-hoge klimbare pilaren (geweldig voor Wallclimber & Zweef-romp!)
-	addMirroredStack(2, 2, 4, 110, BLOCK_COLORS.Tower)
-	addMirroredStack(2, 3, 3, 95, BLOCK_COLORS.Accent)
-	addMirroredStack(3, 2, 3, 95, BLOCK_COLORS.Accent)
+	-- Central 4-high climbable towers
+	addMirroredStack(2, 2, 4, BLOCK_COLORS.Tower)
+	addMirroredStack(2, 3, 3, BLOCK_COLORS.Accent)
+	addMirroredStack(3, 2, 3, BLOCK_COLORS.Accent)
 
-	-- Lange midden-dekking muren (sloopbaar om schietlijnen te openen)
+	-- Mid cover walls
 	for gx = -1, 1 do
-		addMirroredStack(gx, 6, 2, 75, BLOCK_COLORS.Standard)
+		addMirroredStack(gx, 6, 2, BLOCK_COLORS.Standard)
 	end
 
-	-- Flank-muren van 4 hoog zodat Wallclimber en Zweef-romp hoge hoeken kunnen pakken
+	-- 4-high flank walls for Wallclimber & Hover angles
 	for gz = -2, 2 do
-		addMirroredStack(9, gz, 4, 90, BLOCK_COLORS.Accent)
+		addMirroredStack(9, gz, 4, BLOCK_COLORS.Accent)
 	end
 
-	-- L-vormige bunkers richting de team-spawns
+	-- L-shaped spawn bunkers
 	for gx = 4, 6 do
-		addMirroredStack(gx, 9, 2, 85, BLOCK_COLORS.Standard)
+		addMirroredStack(gx, 9, 2, BLOCK_COLORS.Standard)
 	end
-	addMirroredStack(6, 8, 3, 85, BLOCK_COLORS.Tower)
-	addMirroredStack(6, 7, 2, 80, BLOCK_COLORS.Standard)
+	addMirroredStack(6, 8, 3, BLOCK_COLORS.Tower)
+	addMirroredStack(6, 7, 2, BLOCK_COLORS.Standard)
 end
 
 function ArenaManager.Init()
-	-- Verwijder eventuele standaard Studio Baseplate zodat onze arcade-vloer schoon ligt
 	local oldBaseplate = workspace:FindFirstChild("Baseplate")
 	if oldBaseplate then
 		oldBaseplate:Destroy()
@@ -122,16 +135,16 @@ function ArenaManager.Init()
 	local size = TankConfig.ARENA_SIZE
 	local half = size / 2
 
-	-- Strakke arcade-vloer (onverwoestbaar, zoals gekozen)
+	-- Indestructible arcade arena floor
 	local floor = makeAnchoredPart("ArenaFloor", Vector3.new(size, 4, size), CFrame.new(0, -2, 0), Color3.fromRGB(52, 60, 74), arenaFolder)
 	floor.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.4, 0.0, 1, 1)
 
-	-- Subtiele middenlijn en team-zones
+	-- Center line and team spawn zones
 	makeAnchoredPart("MidLine", Vector3.new(size - 4, 0.12, 1.5), CFrame.new(0, 0.06, 0), Color3.fromRGB(110, 124, 146), arenaFolder, Enum.Material.Neon).CanCollide = false
 	makeAnchoredPart("BlueZone", Vector3.new(size - 8, 0.1, 24), CFrame.new(0, 0.05, -half + 16), Color3.fromRGB(40, 88, 152), arenaFolder).CanCollide = false
 	makeAnchoredPart("RedZone", Vector3.new(size - 8, 0.1, 24), CFrame.new(0, 0.05, half - 16), Color3.fromRGB(152, 46, 56), arenaFolder).CanCollide = false
 
-	-- Onverwoestbare buitenmuren (ook 18 hoog zodat Wallclimber/Zweef-romp de randen kan gebruiken!)
+	-- Indestructible outer rim walls
 	local rimH = 22
 	local rimT = 6
 	local rimColor = Color3.fromRGB(36, 42, 54)
@@ -142,7 +155,7 @@ function ArenaManager.Init()
 
 	ArenaManager.BuildDestructibleWalls()
 
-	-- 5-minuten TvT map-reset timer
+	-- 5-minute TvT map reset timer
 	task.spawn(function()
 		local effectRemote = Remotes.Get("EffectFX")
 		local remaining = TankConfig.ARENA_RESET_SECONDS
@@ -165,57 +178,110 @@ function ArenaManager.GetSpawnCFrame(teamName: string): CFrame
 	local half = TankConfig.ARENA_SIZE / 2
 	local randX = math.random(-48, 48)
 	if teamName == "Blue" then
-		-- Kijkt naar +Z (midden van arena)
 		return CFrame.lookAt(Vector3.new(randX, 3.2, -half + 16), Vector3.new(randX, 3.2, 0))
 	else
-		-- Kijkt naar -Z (midden van arena)
 		return CFrame.lookAt(Vector3.new(randX, 3.2, half - 16), Vector3.new(randX, 3.2, 0))
 	end
 end
 
-function ArenaManager.DamageBlock(block: BasePart, damage: number, hitPos: Vector3)
-	if not block or not block.Parent then
-		return
-	end
-	if block:GetAttribute("Destructible") ~= true then
-		return
-	end
+-- Subdivides hit 6x6x6 blocks into 2x2x2 mini blocks on demand and carves out a crater of mini chunks
+function ArenaManager.CarveImpact(hitPos: Vector3, carveRadius: number, directHitPart: BasePart?, impactDir: Vector3?)
+	local folders = { wallsFolder, tempWallsFolder }
+	local largeToSplit: { { part: BasePart, folder: Folder, isTemp: boolean } } = {}
+	local miniToDestroy: { BasePart } = {}
 
-	local hp = (block:GetAttribute("HP") :: number? or 50) - damage
-	local maxHP = block:GetAttribute("MaxHP") :: number? or 100
-	local baseColor = block:GetAttribute("BaseColor") :: Color3? or block.Color
+	local splitCheckDist = carveRadius + LARGE_BLOCK_BOUND_RADIUS
 
-	if hp <= 0 then
-		local pos = block.Position
-		local col = block.Color
-		block:Destroy()
-		Remotes.Get("EffectFX"):FireAllClients({
-			kind = "BlockBreak",
-			position = pos,
-			color = col,
-		})
-	else
-		block:SetAttribute("HP", hp)
-		local ratio = math.clamp(hp / maxHP, 0.15, 1)
-		-- Donkere tint als schade-indicator + korte hit-flash
-		local damagedColor = baseColor:Lerp(Color3.fromRGB(48, 42, 46), 1 - ratio)
-		block.Color = Color3.new(1, 1, 1)
-		task.delay(0.06, function()
-			if block and block.Parent then
-				block.Color = damagedColor
+	for idx, folder in ipairs(folders) do
+		local isTemp = (idx == 2)
+		for _, child in ipairs(folder:GetChildren()) do
+			if child:IsA("BasePart") and child:GetAttribute("Destructible") == true then
+				local dist = (child.Position - hitPos).Magnitude
+				if child:GetAttribute("IsMini") == true then
+					if dist <= carveRadius or child == directHitPart then
+						table.insert(miniToDestroy, child)
+					end
+				else
+					if dist <= splitCheckDist or child == directHitPart then
+						table.insert(largeToSplit, { part = child, folder = folder, isTemp = isTemp })
+					end
+				end
 			end
-		end)
+		end
+	end
+
+	local carvedPositions: { Vector3 } = {}
+	local sampleColor = BLOCK_COLORS.Standard
+
+	-- Subdivide affected large blocks and immediately blow out mini blocks inside the carve radius
+	for _, entry in ipairs(largeToSplit) do
+		local block = entry.part
+		if not block.Parent then
+			continue
+		end
+		local center = block.Position
+		local baseColor = (block:GetAttribute("BaseColor") :: Color3?) or block.Color
+		sampleColor = baseColor
+		block:Destroy()
+
+		local carvedFromThis = 0
+		local closestRemaining: Part? = nil
+		local closestDist = math.huge
+
+		for ix = -1, 1 do
+			for iy = -1, 1 do
+				for iz = -1, 1 do
+					local subPos = center + Vector3.new(ix * MINI_SIZE, iy * MINI_SIZE, iz * MINI_SIZE)
+					local d = (subPos - hitPos).Magnitude
+					if d <= carveRadius then
+						carvedFromThis += 1
+						if #carvedPositions < 10 then
+							table.insert(carvedPositions, subPos)
+						end
+					else
+						local mini = createMiniBlock(subPos, baseColor, entry.folder, entry.isTemp)
+						if d < closestDist then
+							closestDist = d
+							closestRemaining = mini
+						end
+					end
+				end
+			end
+		end
+
+		-- Guarantee at least the closest mini block chips off if the large block was directly struck
+		if carvedFromThis == 0 and block == directHitPart and closestRemaining then
+			if #carvedPositions < 10 then
+				table.insert(carvedPositions, closestRemaining.Position)
+			end
+			closestRemaining:Destroy()
+		end
+	end
+
+	-- Blow out already-subdivided mini blocks inside the carve radius
+	for _, mini in ipairs(miniToDestroy) do
+		if mini.Parent then
+			sampleColor = (mini:GetAttribute("BaseColor") :: Color3?) or mini.Color
+			if #carvedPositions < 10 then
+				table.insert(carvedPositions, mini.Position)
+			end
+			mini:Destroy()
+		end
+	end
+
+	if #carvedPositions > 0 then
 		Remotes.Get("EffectFX"):FireAllClients({
-			kind = "BlockHit",
+			kind = "WallCarve",
 			position = hitPos,
-			color = baseColor,
+			color = sampleColor,
+			chunks = carvedPositions,
+			direction = impactDir or Vector3.new(0, 1, 0),
 		})
 	end
 end
 
 function ArenaManager.SpawnTemporaryCover(position: Vector3, teamName: string)
 	local bs = TankConfig.BLOCK_SIZE
-	-- Snap losjes naar het blok-grid zodat dekking strak aansluit
 	local snapped = Vector3.new(
 		math.round(position.X / bs) * bs,
 		math.max(bs * 0.5, math.round((position.Y - bs * 0.5) / bs) * bs + bs * 0.5),
@@ -229,10 +295,9 @@ function ArenaManager.SpawnTemporaryCover(position: Vector3, teamName: string)
 	)
 
 	local palette = TankConfig.TEAM_COLORS[teamName] or TankConfig.TEAM_COLORS.Blue
-	local block = makeAnchoredPart("TempCover", Vector3.new(bs - 0.15, bs - 0.15, bs - 0.15), CFrame.new(snapped), palette.primary, tempWallsFolder)
+	local block = makeAnchoredPart("TempCover", Vector3.new(bs - 0.1, bs - 0.1, bs - 0.1), CFrame.new(snapped), palette.primary, tempWallsFolder)
 	block:SetAttribute("Destructible", true)
-	block:SetAttribute("MaxHP", 65)
-	block:SetAttribute("HP", 65)
+	block:SetAttribute("IsMini", false)
 	block:SetAttribute("BaseColor", palette.primary)
 	Debris:AddItem(block, 18)
 end
