@@ -117,10 +117,12 @@ Belangrijk aandachtspunt: pure client-side beperkingen zijn op Roblox makkelijk 
 
 ---
 
-## 10. Loadout GUI (Interactieve Radar-Polygoon + Weegschaal)
+## 10. Loadout GUI (Interactieve Radar-Polygoon + Volledig Build-Overzicht)
 - **De Radar-vorm *is* het menu** (geïnspireerd op de Storage stat-vorm uit *Dig in the Dark*):
   - Eén live vervormende polygoon met klikbare hoeken: **Damage**, **FireRate**, **Speed**, **Defense**, **Knockback**, én **Points** en **Risk/Difficulty** als eigen assen.
-  - **Tik op een hoek/stat** → daaronder verschijnen **alleen** de relevante trade-offs (`GEEF +` links / `NEEM -` rechts in compacte 1-regel chips) die die stat beïnvloeden.
-  - **Live visuele feedback**: elke trade-off trekt één hoek naar buiten terwijl de tegenhanger (of *Points*) naar binnen zakt, bovenop een vage basis-stippellijn.
-- **Mobile-first & Level-filtering**: altijd 2 compacte kolommen naast elkaar (geen mega-lijsten); nieuwe spelers zien op Level 1 een korte lijst die meegroeit met unlocks.
-- **Hotbar-preview** onderaan + losse **Admin level-balk** (voor playtesting).
+  - **Tik op een hoek/stat** → daaronder verschijnen **alleen** de relevante trade-offs (`GEEF +` links / `NEEM -` rechts in compacte 1-regel chips) + directe `- Stat (+1 pt)` / `+ Stat (-1 pt)` knoppen.
+  - **Live visuele feedback**: elke trade-off trekt één hoek naar buiten terwijl de tegenhanger (of *Points*) naar binnen zakt, bovenop de gebalanceerde basis-stippellijn.
+- **Volledige Build altijd zichtbaar (beide manieren)**:
+  - **Op dezelfde pagina**: compacte rij met alle actieve build-chips (tik = direct verwijderen).
+  - **Apart tabje (`Bouwen` / `Mijn Build (N)`)**: volledige Build-Kaart met mini-radar, alle 3 slots (Slot 2 & 3 optioneel te verkopen voor extra Points), volledig `INGELEVERD (+)` / `GEKOCHT (-)` overzicht en kopieerbare build-code.
+- **Mobile-first & Level-filtering**: compact zonder mega-lijsten; losse **Admin level-balk** buiten de hoofd-GUI voor playtesting.

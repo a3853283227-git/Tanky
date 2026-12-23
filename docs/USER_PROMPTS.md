@@ -83,3 +83,6 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 75. > En ik wil dat je 0 punten hebt om te spenderen wanneer je joint
 76. > Ja. Bepaalde movement builds moeten wapens en stats inleveren
 77. > Go, en laat het zien in de gui
+78. > Ook gewoon cool dat slot 2 en 3 optioneel zijn en je extra punten kan krijgen
+79. > Je moet op een andere of dezelfde pagina zien wat je hele build is
+80. > Beide. Go
