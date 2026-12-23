@@ -110,12 +110,10 @@ Belangrijk aandachtspunt: pure client-side beperkingen zijn op Roblox makkelijk 
 
 ---
 
-## 10. Loadout GUI ("De Weegschaal")
-- **2-koloms Weegschaal (ook op mobile/smalle schermen altijd naast elkaar!)**:
-  - **Links = `GEEF (+Points)`** (handicaps, risico's en Aim Styles).
-  - **Rechts = `NEEM (-Points)`** (losse wapenslots, movement abilities, Wallbreak en `+X/-Y` stats).
-- **Compact & scrolvrij (geen mega-lijsten)**:
-  - **Slot-eerst context-filtering**: kies eerst Slot `1` / `2` / `3` en het wapentype (`Gun`, `Granaat`, `Melee`, `Fists`, `Riot Shield`) → toon alleen de 2–4 relevante trade-offs van dát item.
-  - **1-regel chips** (`Naam` + `+3`/`-3`) met 1 compacte uitlegregel onderin.
-  - **Level-filtering**: nieuwe spelers zien op Level 1 een kleine, schone lijst; hogere levels ontgrendelen geleidelijk meer opties.
-- **3 gesynchroniseerde categorie-tabs** (*Wapens*, *Movement*, *Aim & Stats*), live kantelende weegschaal bovenaan en compacte hotbar onderaan.
+## 10. Loadout GUI (Interactieve Radar-Polygoon + Weegschaal)
+- **De Radar-vorm *is* het menu** (geïnspireerd op de Storage stat-vorm uit *Dig in the Dark*):
+  - Eén live vervormende polygoon met klikbare hoeken: **Damage**, **FireRate**, **Speed**, **Defense**, **Knockback**, én **Points** en **Risk/Difficulty** als eigen assen.
+  - **Tik op een hoek/stat** → daaronder verschijnen **alleen** de relevante trade-offs (`GEEF +` links / `NEEM -` rechts in compacte 1-regel chips) die die stat beïnvloeden.
+  - **Live visuele feedback**: elke trade-off trekt één hoek naar buiten terwijl de tegenhanger (of *Points*) naar binnen zakt, bovenop een vage basis-stippellijn.
+- **Mobile-first & Level-filtering**: altijd 2 compacte kolommen naast elkaar (geen mega-lijsten); nieuwe spelers zien op Level 1 een korte lijst die meegroeit met unlocks.
+- **Hotbar-preview** onderaan + losse **Admin level-balk** (voor playtesting).

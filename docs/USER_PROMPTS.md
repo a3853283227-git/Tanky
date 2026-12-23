@@ -67,3 +67,12 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 59. > Kun je hem voor mobile maken? Mn scherm is 50% minder breed dan op pc, dus ik zie alle gui onderelkaar. Go
 60. > De lijsten zijn mega
 61. > Geef me ook de optie om mijn lvl aan te passen met een admin gui onderin buiten de gui. Go
+62. > Voor en nadelen van 2 games tegelijk runnen
+63. > Met AI voelt het alsof het gewoon kan
+64. > Je vind die ook in github: "dig in the dark"
+65. > Ditd is bijna live
+66. > Ik voelde me gewoon een beetje vermoeid van ditd. Was de afgelopen 12 dagen er heletijd mee bezig
+67. > Ik denk echt dat je 2 games kan runnen
+68. > Idee voor de trade-off gui: in ditd heb je in de storage gui dat je alle stats kan zien van je character in een vorm die weergeeft hoeveel je stat is bij elke hoek. Zoiets kunnen we ook maken voor trade-off
+69. > Dan kun je op een uiteinde / stat klikken zodat je een lijst van trade-offs krijgt die die stat beïnvloeden. Zelfs "points" kan een "stat" zijn, en "risk" of "difficulty" ook.
+70. > Go.
