@@ -37,3 +37,18 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 32. > goed genoeg voor nu
 33. > kan je meteen in roblox gaan bouwen? met nieuwe github repo + rojo
 34. > repo naam "Tanky". go.
+
+## Vervolgsessie — Transitie naar *Trade-off* (Movement, Anti-Cheat, Granaten & Wapenslots)
+
+35. > De game is helemaal veranderd: zie je het?
+36. > ik denk dat de speler in het begin niet eens een crouch, slide, of speciale movement heeft. die movement opties moeten zelf trade-offs worden. ook door muren schieten.
+37. > geen sprong en geen achteruit zijn goede ideeën
+38. > geen strafe. reload moet trouwens wel in de game zitten als default. no reload kan een optie zijn, maar dan heb je tragere firerate
+39. > stel je voor er is een optie "no movement": je kan niet bewegen met normale movement, alleen met knockback van guns. knockback van guns neemt wel toe
+40. > ik heb dit nog nooit gezien in een fps
+41. > misschien ook een optie waardoor je veel recoil krijgt
+42. > ik merk wel dat dit allemaal client sides is, en makkelijk te exploiteren is
+43. > granaat = 3 points. misschien kun je een volledige granaatbuild maken
+44. > al die ideeën zijn goed. ik zie het als losse wapenslots
+45. > ook cool bij deze game is dat je werkelijk kan levelen en nieuwe trade-offs kan unlocken. en hoger level is niet automatisch een sterkere build
+46. > ik zou een ontwerpdoc maken waar we de ideeën opschrijven
