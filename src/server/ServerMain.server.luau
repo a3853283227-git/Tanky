@@ -17,4 +17,4 @@ TankManager.Init()
 CombatManager.Init()
 BotManager.Init()
 
-print("[Tanky] Server started: Arena, Tanks, Combat & Bots active.")
+print("[Trade-off] Server started: Arena, Fighters, Combat & Bots active.")

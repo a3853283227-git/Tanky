@@ -1,5 +1,5 @@
 --!strict
--- TankManager.luau: Manages teams, shooter loadouts, character rigs, HP, XP, score, and out-of-bounds watchdog.
+-- TankManager.luau: Manages teams, Trade-off modular loadouts, character rigs, HP, XP, score, and out-of-bounds watchdog.
 
 local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
@@ -226,15 +226,15 @@ function TankManager.SpawnTank(player: Player, preserveCFrame: CFrame?, preserve
 	built.model.Name = "Tank_" .. player.Name
 	built.model:SetAttribute("OwnerUserId", player.UserId)
 	built.model:SetAttribute("Team", rec.team)
+	built.model:SetAttribute("FireMode", rec.loadout.fireMode)
+	built.model:SetAttribute("Barrel", rec.loadout.barrel)
 	built.model:SetAttribute("AimStyle", rec.loadout.aimStyle)
-	built.model:SetAttribute("Turret", rec.loadout.turret)
 	built.model.Parent = tanksFolder
 
 	attachOverheadBillboard(rec, built.turretPivot)
 	rec.tank = built
 	rec.turretYaw = (built.model:GetAttribute("TurretYaw") :: number?) or 0
 
-	-- Keep avatar weightless & in AvatarNoCollide group so Roblox Humanoid NEVER re-enables floor/wall collision
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.Massless = true
@@ -283,8 +283,9 @@ function TankManager.RespawnBot(rec: PlayerRecord)
 	built.model.Name = "Tank_" .. rec.botId
 	built.model:SetAttribute("BotId", rec.botId)
 	built.model:SetAttribute("Team", rec.team)
+	built.model:SetAttribute("FireMode", rec.loadout.fireMode)
+	built.model:SetAttribute("Barrel", rec.loadout.barrel)
 	built.model:SetAttribute("AimStyle", rec.loadout.aimStyle)
-	built.model:SetAttribute("Turret", rec.loadout.turret)
 	built.model.Parent = tanksFolder
 
 	attachBotSoldier(built, rec.team)
@@ -302,20 +303,22 @@ end
 function TankManager.SpawnBot(teamName: string, customLoadout: TankConfig.Loadout?): PlayerRecord
 	botCounter += 1
 	local botId = "Bot_" .. tostring(botCounter)
-	local turrets = { "AssaultRifle", "SMG", "Shotgun", "PiercingDMR" }
+	local modes = { "Auto", "Rapid", "Heavy", "Scatter" }
+	local barrels = { "Standard", "Standard", "Piercer" }
 
-	local loadout = customLoadout or {
+	local loadout = customLoadout or TankConfig.SanitizeLoadout({
+		fireMode = modes[math.random(1, #modes)],
+		barrel = barrels[math.random(1, #barrels)],
 		aimStyle = "Center",
-		turret = turrets[math.random(1, #turrets)],
 		stats = {
-			Armor = 3,
-			Mobility = 3,
-			BulletSize = 2,
-			Force = 2,
-			FireRate = 2,
-			Damage = 3,
+			Power = 2,
+			RapidFire = 1,
+			Plating = 2,
+			Agility = 1,
+			Impact = 1,
+			Caliber = 1,
 		},
-	}
+	})
 
 	local rec: PlayerRecord = {
 		player = nil,
@@ -585,17 +588,16 @@ function TankManager.Init()
 		end
 	end)
 
-	-- Instant loadout & statpoint updates (only rebuild 3D rig when weapon mesh changes)
 	Remotes.Get("UpdateLoadout").OnServerEvent:Connect(function(player, rawLoadout)
 		local rec = records[player]
 		if not rec then
 			return
 		end
 		local prev = rec.loadout
-		local nextLoadout = TankConfig.SanitizeLoadout(rawLoadout, rec.level)
+		local nextLoadout = TankConfig.SanitizeLoadout(rawLoadout)
 		rec.loadout = nextLoadout
 
-		local needsVisualRebuild = prev.turret ~= nextLoadout.turret
+		local needsVisualRebuild = prev.fireMode ~= nextLoadout.fireMode or prev.barrel ~= nextLoadout.barrel
 
 		if rec.alive and rec.tank and needsVisualRebuild then
 			local curPos = rec.tank.chassis.Position

@@ -3,9 +3,19 @@
 
 local ChangelogConfig = {}
 
-ChangelogConfig.CurrentVersion = "v0.019"
+ChangelogConfig.CurrentVersion = "v0.020"
 
 ChangelogConfig.Releases = {
+	{
+		version = "v0.020",
+		date = "23-12-2026",
+		notes = {
+			"Renamed project to Trade-off!",
+			"Replaced preset guns with a modular Gun Builder (Fire Mode + Barrel + Aim Style) using one unified Points budget where items cost Points, cost 0 Points, or GRANT extra Points for accepting handicaps.",
+			"Every stat row is now an explicit Increase X / Decrease Y trade-off (Power, Rapid Fire, Plating, Agility, Impact, Caliber).",
+			"Added Blink Aim Style (+6 pts): crosshair jumps to a brand-new screen spot after every shot with a quick tracking trail.",
+		},
+	},
 	{
 		version = "v0.019",
 		date = "23-12-2026",

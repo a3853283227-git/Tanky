@@ -1,5 +1,5 @@
 --!strict
--- TankController.luau: Pure First-Person Shooter movement (WASD, ramps, Slide, Wallrun + Wall-Jump, Air-Slam Teleport Melee), standard R15 animations, 4 Aim Styles, and zero-desync client Beam firing.
+-- TankController.luau: Trade-off First-Person Shooter controller with Wallrun + Wall-Jump, Slide, Air-Slam Melee, 5 Aim Styles (incl. Blink), and modular zero-desync client Beam firing.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,6 +16,9 @@ export type AimUIState = {
 	style: string,
 	nx: number,
 	ny: number,
+	prevBlinkX: number,
+	prevBlinkY: number,
+	blinkFlashAlpha: number,
 	focusAlpha: number,
 	airSlamReady: boolean,
 	airSlamProgress: number,
@@ -43,8 +46,8 @@ local slideTimeLeft = 0
 local slideCooldownEnd = 0
 local slideDir = Vector3.new(0, 0, -1)
 
--- Wallrun state (standard for everyone!)
-local wallrunSide = 0 -- -1 = wall on left, +1 = wall on right, 0 = none
+-- Wallrun state
+local wallrunSide = 0
 local wallrunNormal = Vector3.new(1, 0, 0)
 local wallrunPart: Instance? = nil
 local wallrunTimeLeft = 0
@@ -56,17 +59,20 @@ local airSlamCooldownEnd = 0
 local groundMeleeCooldownEnd = 0
 local isAirborneHigh = false
 
--- Live Aim Style state
+-- Live Aim Style state (Center / RightOffset / Focus / Sweep / Blink)
 local focusAlpha = 1.0
 local crosshairNormX = 0.5
 local crosshairNormY = 0.5
+local blinkTargetX = 0.5
+local blinkTargetY = 0.5
+local prevBlinkX = 0.5
+local prevBlinkY = 0.5
+local blinkFlashUntil = 0
 
--- Client-side zero-desync Beam tracer callbacks injected from Main.client.luau
 local localBeamFn: ((Vector3, Vector3, Color3, number, number?) -> ())? = nil
 local localGigaBeamFn: ((Vector3, Vector3) -> ())? = nil
 local localFlashFn: ((Vector3, number, number, Color3, number) -> ())? = nil
 
--- Standard Roblox R15 animation tracks loaded from the character's built-in Animate script
 local animBoundChar: Model? = nil
 local animTracks: {
 	idle: AnimationTrack?,
@@ -141,6 +147,25 @@ local function buildWorldRaycastParams(): RaycastParams
 	end
 	params.FilterDescendantsInstances = ignore
 	return params
+end
+
+local function pickNextBlinkSpot()
+	prevBlinkX = crosshairNormX
+	prevBlinkY = crosshairNormY
+	local bestX, bestY = 0.5, 0.5
+	for _ = 1, 12 do
+		local cx = 0.28 + math.random() * 0.44
+		local cy = 0.32 + math.random() * 0.36
+		local dist = math.sqrt((cx - prevBlinkX) ^ 2 + (cy - prevBlinkY) ^ 2)
+		if dist >= 0.16 then
+			bestX, bestY = cx, cy
+			break
+		end
+		bestX, bestY = cx, cy
+	end
+	blinkTargetX = bestX
+	blinkTargetY = bestY
+	blinkFlashUntil = os.clock() + 0.30
 end
 
 local function findAnimIn(parent: Instance?, folderName: string): Animation?
@@ -293,6 +318,13 @@ function TankController.SetLocalBeamSpawner(
 end
 
 function TankController.SetLoadout(loadout: TankConfig.Loadout)
+	if currentLoadout.aimStyle ~= loadout.aimStyle then
+		blinkTargetX = 0.5
+		blinkTargetY = 0.5
+		prevBlinkX = 0.5
+		prevBlinkY = 0.5
+		blinkFlashUntil = 0
+	end
 	currentLoadout = loadout
 end
 
@@ -308,10 +340,14 @@ end
 function TankController.GetAimUIState(): AimUIState
 	local now = os.clock()
 	local slamRem = math.max(0, airSlamCooldownEnd - now)
+	local flashRem = math.max(0, blinkFlashUntil - now)
 	return {
 		style = currentLoadout.aimStyle,
 		nx = crosshairNormX,
 		ny = crosshairNormY,
+		prevBlinkX = prevBlinkX,
+		prevBlinkY = prevBlinkY,
+		blinkFlashAlpha = math.clamp(flashRem / 0.30, 0, 1),
 		focusAlpha = focusAlpha,
 		airSlamReady = slamRem <= 0,
 		airSlamProgress = math.clamp(1 - slamRem / 3.0, 0, 1),
@@ -366,11 +402,11 @@ local function tryJump()
 	end
 
 	local chassis = activeTank.PrimaryPart
+	local derived = TankConfig.ComputeDerived(currentLoadout)
 	local params = buildWorldRaycastParams()
 	local groundHit = workspace:Raycast(chassis.Position, Vector3.new(0, -2.9, 0), params)
 
 	if groundHit then
-		-- Slide-jump cancel: carry forward slide momentum into the jump!
 		if slideTimeLeft > 0 then
 			externalImpulse += slideDir * 14
 			slideTimeLeft = 0
@@ -380,11 +416,10 @@ local function tryJump()
 		wallrunTimeLeft = 0
 		chassis.AssemblyLinearVelocity = Vector3.new(
 			chassis.AssemblyLinearVelocity.X,
-			55,
+			derived.jumpVel,
 			chassis.AssemblyLinearVelocity.Z
 		)
 	elseif wallrunSide ~= 0 then
-		-- Crisp Wall-Jump launching diagonally away from the wall + forward so you can chain wall-to-wall!
 		local camCF = CFrame.Angles(0, TankCamera.GetYaw(), 0)
 		local tangent = safeUnit(projectOnPlane(camCF.LookVector, wallrunNormal), camCF.LookVector)
 		local kickNormal = wallrunNormal
@@ -399,7 +434,7 @@ local function tryJump()
 		externalImpulse += kickNormal * 34 + tangent * 12
 		chassis.AssemblyLinearVelocity = Vector3.new(
 			chassis.AssemblyLinearVelocity.X,
-			52,
+			derived.jumpVel * 0.94,
 			chassis.AssemblyLinearVelocity.Z
 		)
 		TankCamera.AddShake(0.16)
@@ -439,7 +474,6 @@ local function tryStartSlide()
 	slideCooldownEnd = now + 0.92
 end
 
--- [F] Melee: In mid-air (>= 6 studs high) = instant teleport Air-Slam to ground; on ground = fast melee strike
 local function tryMeleeOrAirSlam()
 	if gigaLaunched or not activeTank or not activeTank.PrimaryPart then
 		return
@@ -455,7 +489,6 @@ local function tryMeleeOrAirSlam()
 	local downHit = workspace:Raycast(curPos, Vector3.new(0, -140, 0), params)
 
 	if downHit and downHit.Distance >= 6.0 and now >= airSlamCooldownEnd then
-		-- INSTANT TELEPORT AIR-SLAM!
 		local landPos = downHit.Position
 		local dropHeight = downHit.Distance
 
@@ -517,6 +550,8 @@ function TankController.Step(dt: number)
 		surfaceNormal = Vector3.new(0, 1, 0)
 		externalImpulse = Vector3.zero
 		focusAlpha = 1.0
+		blinkTargetX = 0.5
+		blinkTargetY = 0.5
 		if tank then
 			local initYaw = (tank:GetAttribute("HullYaw") :: number?) or 0
 			hullForward = CFrame.Angles(0, initYaw, 0).LookVector
@@ -547,6 +582,10 @@ function TankController.Step(dt: number)
 		local spd = styleDef.sweepSpeed or 2.15
 		crosshairNormX = 0.50 + math.sin(now * spd) * amp
 		crosshairNormY = 0.50
+	elseif styleDef.id == "Blink" then
+		local snap = math.clamp(safeDt * 28, 0, 1)
+		crosshairNormX += (blinkTargetX - crosshairNormX) * snap
+		crosshairNormY += (blinkTargetY - crosshairNormY) * snap
 	else
 		crosshairNormX = 0.50
 		crosshairNormY = 0.50
@@ -555,7 +594,7 @@ function TankController.Step(dt: number)
 
 	local isADS = TankCamera.IsAimingDownSights() and activeTank ~= nil and not gigaLaunched
 	TankCamera.SetSliding(isSliding)
-	TankCamera.SetTargetFOV(ViewmodelController.GetTargetFOV(currentLoadout.turret, isADS, isSliding, wallrunSide ~= 0))
+	TankCamera.SetTargetFOV(ViewmodelController.GetTargetFOV(currentLoadout.fireMode, currentLoadout.barrel, isADS, isSliding, wallrunSide ~= 0))
 	TankCamera.Update(dt, activeTank)
 
 	local mdx, mdy = TankCamera.ConsumeMouseDelta()
@@ -563,14 +602,14 @@ function TankController.Step(dt: number)
 	if not activeTank or not activeTank.PrimaryPart then
 		isAirborneHigh = false
 		TankCamera.SetRollTarget(0)
-		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, true, 0, false, false, 0)
+		ViewmodelController.Update(dt, false, currentLoadout.fireMode, currentLoadout.barrel, "Blue", 0, 0, 0, true, 0, false, false, 0, 0)
 		return
 	end
 
 	if gigaLaunched or activeTank:GetAttribute("GigaLaunched") == true then
 		isAirborneHigh = false
 		TankCamera.SetRollTarget(0)
-		ViewmodelController.Update(dt, false, currentLoadout.turret, "Blue", 0, 0, 0, false, 0, false, false, 0)
+		ViewmodelController.Update(dt, false, currentLoadout.fireMode, currentLoadout.barrel, "Blue", 0, 0, 0, false, 0, false, false, 0, 0)
 		return
 	end
 
@@ -611,7 +650,7 @@ function TankController.Step(dt: number)
 	local params = buildWorldRaycastParams()
 	local curPos = chassis.Position
 
-	-- 1. GROUND & RAMP LOOKAHEAD DETECTION
+	-- 1. GROUND & RAMP LOOKAHEAD
 	local targetNormal = Vector3.new(0, 1, 0)
 	local onRamp = false
 
@@ -636,7 +675,7 @@ function TankController.Step(dt: number)
 
 	surfaceNormal = safeUnit(surfaceNormal:Lerp(targetNormal, math.clamp(safeDt * 16, 0, 1)), Vector3.new(0, 1, 0))
 
-	-- 2. WALLRUN DETECTION (airborne + moving forward next to a vertical wall!)
+	-- 2. WALLRUN DETECTION
 	local justJumped = (now - lastJumpTime) < 0.24
 	if isGrounded or isSliding then
 		wallrunSide = 0
@@ -710,7 +749,6 @@ function TankController.Step(dt: number)
 	local desiredVel = Vector3.zero
 
 	if wallrunSide ~= 0 then
-		-- Glide smoothly along the wall tangent at 1.28x speed with low gravity!
 		local rawTangent = Vector3.new(-wallrunNormal.Z, 0, wallrunNormal.X)
 		if rawTangent:Dot(camCF.LookVector) < 0 then
 			rawTangent = -rawTangent
@@ -746,7 +784,6 @@ function TankController.Step(dt: number)
 
 	local curVel = chassis.AssemblyLinearVelocity
 	if wallrunSide ~= 0 then
-		-- Hold gentle low-gravity glide along the wall
 		local targetY = math.clamp(curVel.Y * 0.85, -2.0, 5.5)
 		linVel.MaxAxesForce = Vector3.new(150000, 42000, 150000)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, targetY, desiredVel.Z)
@@ -758,7 +795,6 @@ function TankController.Step(dt: number)
 		linVel.VectorVelocity = Vector3.new(desiredVel.X, 0, desiredVel.Z)
 	end
 
-	-- Strictly upright chassis at all times
 	alignOri.CFrame = CFrame.identity
 
 	local localHullFwd = chassis.CFrame:VectorToObjectSpace(hullForward)
@@ -767,10 +803,8 @@ function TankController.Step(dt: number)
 		hullMotor.C0 = CFrame.Angles(0, hullYaw, 0)
 	end
 
-	-- 1P Camera Roll Tilt (Wallrun 14°, Slide 5.5°, subtle Strafe 2°)
 	local rollRad = 0
 	if wallrunSide ~= 0 then
-		-- Wall on right (+1) tilts camera left (-14°); wall on left (-1) tilts camera right (+14°)
 		rollRad = -wallrunSide * math.rad(14)
 	elseif isSliding then
 		rollRad = math.rad(-5.5)
@@ -781,7 +815,6 @@ function TankController.Step(dt: number)
 
 	local horizSpeed = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
 
-	-- Update Focus Aim Style tightness (standing still or slow walking tightens crosshair for +35% dmg & pinpoint accuracy!)
 	if styleDef.id == "Focus" then
 		local isSteady = isGrounded and not isSliding and wallrunSide == 0 and horizSpeed < 6.5
 		if isSteady then
@@ -793,7 +826,6 @@ function TankController.Step(dt: number)
 		focusAlpha = 1.0
 	end
 
-	-- Standard Roblox R15 animations (visible on legs/torso when looking down and to other players!)
 	stepStandardR15Animations(horizSpeed, isGrounded or wallrunSide ~= 0, curVel.Y)
 
 	local showVM = TankCamera.IsFirstPerson() and not gigaLaunched
@@ -801,7 +833,8 @@ function TankController.Step(dt: number)
 	ViewmodelController.Update(
 		dt,
 		showVM,
-		currentLoadout.turret,
+		currentLoadout.fireMode,
+		currentLoadout.barrel,
 		myTeam,
 		mdx,
 		mdy,
@@ -810,10 +843,11 @@ function TankController.Step(dt: number)
 		curVel.Y,
 		isADS,
 		isSliding,
-		crosshairNormX - 0.5
+		crosshairNormX - 0.5,
+		crosshairNormY - 0.5
 	)
 
-	-- 4. CLIENT-RENDERED AIM TOWARD 3D CROSSHAIR
+	-- 4. CLIENT-RENDERED AIM
 	if turretMotor then
 		local aimPos = TankCamera.GetAimPos()
 		local localAim = chassis.CFrame:PointToObjectSpace(aimPos)
@@ -827,7 +861,7 @@ function TankController.Step(dt: number)
 		end
 	end
 
-	-- 5. EXACT CROSSHAIR FIRING + ZERO-DESYNC CLIENT BEAM TRACERS
+	-- 5. FIRING + ZERO-DESYNC CLIENT BEAM TRACERS + BLINK JUMP
 	if isFiring and TankCamera.IsGameplayActive() then
 		if now - lastFireTime >= derived.cooldown then
 			lastFireTime = now
@@ -836,7 +870,7 @@ function TankController.Step(dt: number)
 			Remotes.Get("Fire"):FireServer(aimPos, aimOrigin, aimDir, focusAlpha)
 
 			if showVM then
-				ViewmodelController.NotifyFire(currentLoadout.turret)
+				ViewmodelController.NotifyFire(currentLoadout.fireMode, currentLoadout.barrel)
 			end
 
 			local visualMuzzlePos: Vector3? = if showVM then ViewmodelController.GetMuzzleWorldPosition() else nil
@@ -850,19 +884,21 @@ function TankController.Step(dt: number)
 				if localFlashFn then
 					localFlashFn(visualMuzzlePos, 0.35, 1.15, Color3.fromRGB(255, 212, 138), 0.055)
 				end
-				local tDef = derived.turret
+				local bar = derived.barrel
+				local fm = derived.fireMode
 				local focusExtraSpread = if styleDef.id == "Focus" then (1.0 - focusAlpha) * (styleDef.maxMoveSpreadDeg or 6.5) else 0
-				if tDef.pierceAll and localGigaBeamFn then
-					localGigaBeamFn(visualMuzzlePos, aimOrigin + aimDir * 540)
-				elseif tDef.isHitscan and localBeamFn then
+				local maxRange = bar.maxRange or 540
+				if bar.pierceAll and localGigaBeamFn then
+					localGigaBeamFn(visualMuzzlePos, aimOrigin + aimDir * maxRange)
+				elseif bar.isHitscan and localBeamFn then
 					local palette = TankConfig.TEAM_COLORS[myTeam] or TankConfig.TEAM_COLORS.Blue
 					local width = math.clamp(derived.bulletRadius * 0.24, 0.14, 0.34)
-					local pellets = tDef.pellets or 1
-					local spreadDeg = (tDef.spreadDeg or 0) + focusExtraSpread
+					local pellets = fm.pellets or 1
+					local spreadDeg = derived.spreadDeg + focusExtraSpread
 					for _ = 1, pellets do
-						local endPt = aimPos
+						local dist = math.min(maxRange, math.max(12, (aimPos - aimOrigin).Magnitude))
+						local endPt = aimOrigin + aimDir * dist
 						if spreadDeg > 0.1 then
-							local dist = math.max(12, (aimPos - visualMuzzlePos).Magnitude)
 							local rad = math.rad(spreadDeg)
 							local baseCF = CFrame.lookAt(Vector3.zero, aimDir)
 							local sprDir = (baseCF * CFrame.Angles((math.random() - 0.5) * 2 * rad, (math.random() - 0.5) * 2 * rad, 0)).LookVector
@@ -873,14 +909,19 @@ function TankController.Step(dt: number)
 				end
 			end
 
-			if derived.turret.selfLaunchOffMap then
+			-- Blink Aim Style: jump crosshair to a brand-new spot after EVERY shot!
+			if styleDef.id == "Blink" then
+				pickNextBlinkSpot()
+			end
+
+			if derived.barrel.selfLaunchOffMap then
 				local flatBack = Vector3.new(-aimDir.X, 0, -aimDir.Z)
 				local launchDir = if flatBack.Magnitude > 0.05 then flatBack.Unit else Vector3.new(0, 0, 1)
 				TankController.TriggerGigaLaunch(launchDir * 290 + Vector3.new(0, 135, 0))
 			elseif derived.recoilImpulse > 0 then
 				local pushBack = -safeUnit(projectOnPlane(aimDir, surfaceNormal), hullForward) * (derived.recoilImpulse / derived.massScale)
 				externalImpulse += pushBack
-				TankCamera.AddShake(0.12 + currentLoadout.stats.Force * 0.03)
+				TankCamera.AddShake(0.10 + currentLoadout.stats.Impact * 0.04)
 			end
 		end
 	end

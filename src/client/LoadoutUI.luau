@@ -1,5 +1,5 @@
 --!strict
--- LoadoutUI.luau: Grounded FPS HUD with dynamic 4-style crosshair (Center/Right-Offset/Sweep/Focus), [F] Air-Slam indicator, [B] Loadout & Aim Styles, and [J] Admin Panel.
+-- LoadoutUI.luau: Trade-off HUD & Modular Gun Builder — unified Points budget (0 / -cost / +bonus), Fire Mode + Barrel + 5 Aim Styles (incl. Blink trail) + explicit +X/-Y stats, and [J] Admin.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -45,6 +45,7 @@ local slamText: TextLabel
 local levelLbl: TextLabel
 local xpFill: Frame
 local sweepTrack: Frame
+local blinkTrailLine: Frame
 local crosshairFrame: Frame
 local chTop: Frame
 local chBottom: Frame
@@ -54,7 +55,9 @@ local reloadTrack: Frame
 local reloadFill: Frame
 local toastLbl: TextLabel
 local drawerFrame: Frame
-local pointsRemainingLbl: TextLabel
+local pointsBannerLbl: TextLabel
+local fireModeDescLbl: TextLabel
+local barrelDescLbl: TextLabel
 local aimStyleDescLbl: TextLabel
 local adminFrame: Frame? = nil
 local adminStatusLbl: TextLabel? = nil
@@ -62,8 +65,9 @@ local adminModeBtn: TextButton? = nil
 local adminSpeedLbl: TextButton? = nil
 local adminCamDebugBtn: TextButton? = nil
 
+local fireModeButtons: { [string]: TextButton } = {}
+local barrelButtons: { [string]: TextButton } = {}
 local aimStyleButtons: { [string]: TextButton } = {}
-local turretButtons: { [string]: TextButton } = {}
 local statValueLabels: { [string]: TextLabel } = {}
 local statBarFills: { [string]: Frame } = {}
 
@@ -78,18 +82,19 @@ local function isLocalAdmin(): boolean
 end
 
 local function cloneLoadout(src: TankConfig.Loadout): TankConfig.Loadout
-	return {
-		aimStyle = src.aimStyle or "Center",
-		turret = src.turret,
+	return TankConfig.SanitizeLoadout({
+		fireMode = src.fireMode,
+		barrel = src.barrel,
+		aimStyle = src.aimStyle,
 		stats = {
-			Armor = src.stats.Armor,
-			Mobility = src.stats.Mobility,
-			BulletSize = src.stats.BulletSize,
-			Force = src.stats.Force,
-			FireRate = src.stats.FireRate,
-			Damage = src.stats.Damage,
+			Power = src.stats.Power,
+			RapidFire = src.stats.RapidFire,
+			Plating = src.stats.Plating,
+			Agility = src.stats.Agility,
+			Impact = src.stats.Impact,
+			Caliber = src.stats.Caliber,
 		},
-	}
+	})
 end
 
 local function makeCorner(parent: Instance, radius: number)
@@ -106,32 +111,56 @@ local function makeStroke(parent: Instance, color: Color3, thickness: number?)
 	s.Parent = parent
 end
 
-local function getUsedPoints(stats: TankConfig.StatMap): number
-	local sum = 0
-	for _, entry in ipairs(TankConfig.STAT_ORDER) do
-		sum += (stats :: any)[entry.id] or 0
+local function buttonTint(active: boolean, cost: number): Color3
+	if active then
+		if cost < 0 then
+			return Color3.fromRGB(168, 124, 48) -- warm amber active for +Points trade-offs
+		elseif cost > 0 then
+			return Color3.fromRGB(64, 118, 166) -- crisp blue active for paid upgrades
+		end
+		return Color3.fromRGB(74, 108, 142)
 	end
-	return sum
+	if cost < 0 then
+		return Color3.fromRGB(40, 36, 28)
+	end
+	return Color3.fromRGB(30, 33, 38)
 end
 
 local function refreshDrawerVisuals()
+	for id, btn in pairs(fireModeButtons) do
+		local def = TankConfig.FIRE_MODES[id]
+		btn.BackgroundColor3 = buttonTint(draftLoadout.fireMode == id, def.cost)
+	end
+	for id, btn in pairs(barrelButtons) do
+		local def = TankConfig.BARRELS[id]
+		btn.BackgroundColor3 = buttonTint(draftLoadout.barrel == id, def.cost)
+	end
 	for id, btn in pairs(aimStyleButtons) do
-		local active = draftLoadout.aimStyle == id
-		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
-	end
-	for id, btn in pairs(turretButtons) do
-		local active = draftLoadout.turret == id
-		btn.BackgroundColor3 = if active then Color3.fromRGB(74, 108, 142) else Color3.fromRGB(30, 33, 38)
+		local def = TankConfig.AIM_STYLES[id]
+		btn.BackgroundColor3 = buttonTint(draftLoadout.aimStyle == id, def.cost)
 	end
 
-	local styleDef = TankConfig.AIM_STYLES[draftLoadout.aimStyle] or TankConfig.AIM_STYLES.Center
+	local fmDef = TankConfig.FIRE_MODES[draftLoadout.fireMode] or TankConfig.FIRE_MODES.Auto
+	local barDef = TankConfig.BARRELS[draftLoadout.barrel] or TankConfig.BARRELS.Standard
+	local aimDef = TankConfig.AIM_STYLES[draftLoadout.aimStyle] or TankConfig.AIM_STYLES.Center
+
+	if fireModeDescLbl then
+		fireModeDescLbl.Text = fmDef.desc
+	end
+	if barrelDescLbl then
+		barrelDescLbl.Text = barDef.desc
+	end
 	if aimStyleDescLbl then
-		aimStyleDescLbl.Text = styleDef.desc
+		aimStyleDescLbl.Text = aimDef.desc
 	end
 
-	local used = getUsedPoints(draftLoadout.stats)
-	local left = TankConfig.STAT_BUDGET - used
-	pointsRemainingLbl.Text = string.format("STATPOINTS LEFT: %d / %d", left, TankConfig.STAT_BUDGET)
+	local pts = TankConfig.GetPointsBreakdown(draftLoadout)
+	pointsBannerLbl.Text = string.format("POINTS: %d left  (Budget %d)", pts.remaining, pts.totalBudget)
+	if pts.remaining > 0 then
+		pointsBannerLbl.TextColor3 = Color3.fromRGB(124, 224, 162)
+	else
+		pointsBannerLbl.TextColor3 = Color3.fromRGB(234, 206, 128)
+	end
 
 	for _, entry in ipairs(TankConfig.STAT_ORDER) do
 		local v = (draftLoadout.stats :: any)[entry.id] or 0
@@ -145,6 +174,7 @@ local function refreshDrawerVisuals()
 end
 
 local function pushLiveLoadout()
+	draftLoadout = TankConfig.SanitizeLoadout(draftLoadout)
 	refreshDrawerVisuals()
 	Remotes.Get("UpdateLoadout"):FireServer(draftLoadout)
 end
@@ -229,8 +259,29 @@ function LoadoutUI.UpdateHUD()
 	crosshairFrame.Visible = showCrosshair
 	crosshairFrame.Position = UDim2.new(aim.nx, -12, aim.ny, -12)
 
-	-- Sweep rail indicator
 	sweepTrack.Visible = showCrosshair and (aim.style == "Sweep")
+
+	-- Blink flash trail connecting old -> new crosshair spot so your eyes lock onto it instantly!
+	if showCrosshair and aim.style == "Blink" and aim.blinkFlashAlpha > 0.02 then
+		local cam = workspace.CurrentCamera
+		local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+		local p0 = Vector2.new(aim.prevBlinkX * vp.X, aim.prevBlinkY * vp.Y)
+		local p1 = Vector2.new(aim.nx * vp.X, aim.ny * vp.Y)
+		local diff = p1 - p0
+		local len = diff.Magnitude
+		if len > 4 then
+			local mid = (p0 + p1) * 0.5
+			blinkTrailLine.Position = UDim2.fromOffset(mid.X, mid.Y)
+			blinkTrailLine.Size = UDim2.fromOffset(len, 2)
+			blinkTrailLine.Rotation = math.deg(math.atan2(diff.Y, diff.X))
+			blinkTrailLine.BackgroundTransparency = 1 - aim.blinkFlashAlpha * 0.85
+			blinkTrailLine.Visible = true
+		else
+			blinkTrailLine.Visible = false
+		end
+	else
+		blinkTrailLine.Visible = false
+	end
 
 	-- Dynamic crosshair gap (Focus shrinks when steady, expands when moving/airborne)
 	local gap = 5
@@ -242,7 +293,6 @@ function LoadoutUI.UpdateHUD()
 	chLeft.Position = UDim2.fromOffset(11 - gap - 7, 11)
 	chRight.Position = UDim2.fromOffset(13 + gap, 11)
 
-	-- Crosshair color (hitmarker red > fully-focused gold/cyan > crisp white)
 	local chColor = Color3.new(1, 1, 1)
 	if os.clock() < hitMarkerUntil then
 		chColor = Color3.fromRGB(255, 86, 86)
@@ -250,6 +300,8 @@ function LoadoutUI.UpdateHUD()
 		chColor = Color3.fromRGB(116, 232, 212)
 	elseif aim.style == "Sweep" then
 		chColor = Color3.fromRGB(244, 214, 126)
+	elseif aim.style == "Blink" then
+		chColor = Color3.fromRGB(255, 168, 224)
 	elseif aim.style == "RightOffset" then
 		chColor = Color3.fromRGB(186, 216, 248)
 	end
@@ -258,7 +310,6 @@ function LoadoutUI.UpdateHUD()
 	chLeft.BackgroundColor3 = chColor
 	chRight.BackgroundColor3 = chColor
 
-	-- Vertical reload bar right beside the crosshair
 	local prog = TankController.GetReloadProgress()
 	if prog < 0.995 then
 		reloadTrack.Visible = true
@@ -267,7 +318,6 @@ function LoadoutUI.UpdateHUD()
 		reloadTrack.Visible = false
 	end
 
-	-- Air-Slam / Melee [F] pill
 	slamFill.Size = UDim2.fromScale(aim.airSlamProgress, 1)
 	if aim.isAirborneHigh and aim.airSlamReady then
 		slamText.Text = "[F] AIR SLAM!"
@@ -301,7 +351,7 @@ function LoadoutUI.Init()
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 
 	screenGui = Instance.new("ScreenGui")
-	screenGui.Name = "TankyHUD"
+	screenGui.Name = "TradeOffHUD"
 	screenGui.ResetOnSpawn = false
 	screenGui.IgnoreGuiInset = true
 	screenGui.Parent = playerGui
@@ -346,7 +396,7 @@ function LoadoutUI.Init()
 	redScoreLbl.TextSize = 19
 	redScoreLbl.Parent = topBar
 
-	-- 2. TOP LEFT: LOADOUT BUTTON + LEVEL
+	-- 2. TOP LEFT: BUILD GUN BUTTON + LEVEL
 	local topLeft = Instance.new("Frame")
 	topLeft.Size = UDim2.fromOffset(172, 66)
 	topLeft.Position = UDim2.fromOffset(16, 68)
@@ -356,7 +406,7 @@ function LoadoutUI.Init()
 	local openBtn = Instance.new("TextButton")
 	openBtn.Size = UDim2.fromOffset(164, 32)
 	openBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 44)
-	openBtn.Text = "[B] Loadout"
+	openBtn.Text = "[B] Build Gun"
 	openBtn.TextColor3 = Color3.fromRGB(232, 236, 240)
 	openBtn.Font = Enum.Font.GothamBold
 	openBtn.TextSize = 13
@@ -463,7 +513,7 @@ function LoadoutUI.Init()
 	slamText.TextSize = 10
 	slamText.Parent = slamBg
 
-	-- 4. DYNAMIC CROSSHAIR + SWEEP RAIL + RELOAD BAR
+	-- 4. DYNAMIC CROSSHAIR + SWEEP RAIL + BLINK TRAIL + RELOAD BAR
 	sweepTrack = Instance.new("Frame")
 	sweepTrack.Name = "SweepRail"
 	sweepTrack.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -474,6 +524,14 @@ function LoadoutUI.Init()
 	sweepTrack.BorderSizePixel = 0
 	sweepTrack.Visible = false
 	sweepTrack.Parent = screenGui
+
+	blinkTrailLine = Instance.new("Frame")
+	blinkTrailLine.Name = "BlinkTrail"
+	blinkTrailLine.AnchorPoint = Vector2.new(0.5, 0.5)
+	blinkTrailLine.BackgroundColor3 = Color3.fromRGB(255, 168, 224)
+	blinkTrailLine.BorderSizePixel = 0
+	blinkTrailLine.Visible = false
+	blinkTrailLine.Parent = screenGui
 
 	crosshairFrame = Instance.new("Frame")
 	crosshairFrame.Size = UDim2.fromOffset(24, 24)
@@ -531,40 +589,51 @@ function LoadoutUI.Init()
 	toastLbl.Parent = screenGui
 	makeCorner(toastLbl, 8)
 
-	-- 6. LOADOUT & STATPOINTS DRAWER ([B])
+	-- 6. TRADE-OFF MODULAR GUN BUILDER ([B])
 	drawerFrame = Instance.new("Frame")
-	drawerFrame.Size = UDim2.fromOffset(450, 540)
-	drawerFrame.Position = UDim2.new(0.5, -225, 0.5, -270)
+	drawerFrame.Size = UDim2.fromOffset(500, 560)
+	drawerFrame.Position = UDim2.new(0.5, -250, 0.5, -280)
 	drawerFrame.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
 	drawerFrame.BackgroundTransparency = 0.04
 	drawerFrame.BorderSizePixel = 0
 	drawerFrame.Visible = false
 	drawerFrame.Parent = screenGui
 	makeCorner(drawerFrame, 8)
-	makeStroke(drawerFrame, Color3.fromRGB(72, 78, 88), 1.5)
+	makeStroke(drawerFrame, Color3.fromRGB(76, 82, 92), 1.5)
 
 	local header = Instance.new("TextLabel")
-	header.Size = UDim2.new(1, -24, 0, 32)
+	header.Size = UDim2.new(0.56, 0, 0, 32)
 	header.Position = UDim2.fromOffset(14, 10)
 	header.BackgroundTransparency = 1
-	header.Text = "LOADOUT & AIM STYLES"
+	header.Text = "TRADE-OFF · BUILD YOUR GUN"
 	header.TextXAlignment = Enum.TextXAlignment.Left
 	header.TextColor3 = Color3.fromRGB(234, 236, 240)
 	header.Font = Enum.Font.GothamBlack
-	header.TextSize = 15
+	header.TextSize = 14
 	header.Parent = drawerFrame
+
+	pointsBannerLbl = Instance.new("TextLabel")
+	pointsBannerLbl.Size = UDim2.new(0.42, -14, 0, 32)
+	pointsBannerLbl.Position = UDim2.new(0.58, 0, 0, 10)
+	pointsBannerLbl.BackgroundTransparency = 1
+	pointsBannerLbl.Text = "POINTS: 3 left (Budget 12)"
+	pointsBannerLbl.TextXAlignment = Enum.TextXAlignment.Right
+	pointsBannerLbl.TextColor3 = Color3.fromRGB(124, 224, 162)
+	pointsBannerLbl.Font = Enum.Font.GothamBold
+	pointsBannerLbl.TextSize = 13
+	pointsBannerLbl.Parent = drawerFrame
 
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Size = UDim2.new(1, -24, 1, -104)
 	scroll.Position = UDim2.fromOffset(12, 46)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
-	scroll.CanvasSize = UDim2.fromOffset(0, 620)
+	scroll.CanvasSize = UDim2.fromOffset(0, 820)
 	scroll.ScrollBarThickness = 5
 	scroll.Parent = drawerFrame
 
 	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 9)
+	layout.Padding = UDim.new(0, 7)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = scroll
 
@@ -576,7 +645,22 @@ function LoadoutUI.Init()
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.TextColor3 = Color3.fromRGB(165, 180, 205)
 		lbl.Font = Enum.Font.GothamBold
-		lbl.TextSize = 12
+		lbl.TextSize = 11
+		lbl.LayoutOrder = order
+		lbl.Parent = scroll
+		return lbl
+	end
+
+	local function addDescLabel(order: number): TextLabel
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -8, 0, 24)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = ""
+		lbl.TextWrapped = true
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextColor3 = Color3.fromRGB(178, 192, 212)
+		lbl.Font = Enum.Font.Gotham
+		lbl.TextSize = 11
 		lbl.LayoutOrder = order
 		lbl.Parent = scroll
 		return lbl
@@ -585,14 +669,14 @@ function LoadoutUI.Init()
 	local function addButtonGrid(items: { { id: string, label: string } }, cols: number, order: number, store: { [string]: TextButton }, onPick: (string) -> ())
 		local rows = math.ceil(#items / cols)
 		local gridHolder = Instance.new("Frame")
-		gridHolder.Size = UDim2.new(1, -6, 0, rows * 34 + (rows - 1) * 6)
+		gridHolder.Size = UDim2.new(1, -6, 0, rows * 34 + (rows - 1) * 5)
 		gridHolder.BackgroundTransparency = 1
 		gridHolder.LayoutOrder = order
 		gridHolder.Parent = scroll
 
 		local grid = Instance.new("UIGridLayout")
-		grid.CellSize = UDim2.new(1 / cols, -6, 0, 32)
-		grid.CellPadding = UDim2.fromOffset(6, 6)
+		grid.CellSize = UDim2.new(1 / cols, -5, 0, 32)
+		grid.CellPadding = UDim2.fromOffset(5, 5)
 		grid.Parent = gridHolder
 
 		for _, item in ipairs(items) do
@@ -601,7 +685,7 @@ function LoadoutUI.Init()
 			btn.Text = item.label
 			btn.TextColor3 = Color3.new(1, 1, 1)
 			btn.Font = Enum.Font.GothamMedium
-			btn.TextSize = 12
+			btn.TextSize = 11
 			btn.BorderSizePixel = 0
 			btn.Parent = gridHolder
 			makeCorner(btn, 6)
@@ -613,79 +697,95 @@ function LoadoutUI.Init()
 		end
 	end
 
-	addSectionTitle("AIM STYLE (SKILL TRADE-OFF)", 1)
-	local styleItems = {}
-	for _, id in ipairs(TankConfig.AIM_STYLE_ORDER) do
-		local st = TankConfig.AIM_STYLES[id]
-		table.insert(styleItems, { id = id, label = string.format("%s · %s", st.label, st.shortTag) })
+	-- FIRE MODE
+	addSectionTitle("FIRE MODE  (0 free · -cost · +bonus points)", 1)
+	local fmItems = {}
+	for _, id in ipairs(TankConfig.FIRE_MODE_ORDER) do
+		local def = TankConfig.FIRE_MODES[id]
+		table.insert(fmItems, { id = id, label = string.format("%s · %s", def.label, TankConfig.FormatCostTag(def.cost)) })
 	end
-	addButtonGrid(styleItems, 2, 2, aimStyleButtons, function(id)
+	addButtonGrid(fmItems, 3, 2, fireModeButtons, function(id)
+		draftLoadout.fireMode = id
+	end)
+	fireModeDescLbl = addDescLabel(3)
+
+	-- BARREL
+	addSectionTitle("BARREL  (special traits & handicaps)", 4)
+	local barItems = {}
+	for _, id in ipairs(TankConfig.BARREL_ORDER) do
+		local def = TankConfig.BARRELS[id]
+		table.insert(barItems, { id = id, label = string.format("%s · %s", def.label, TankConfig.FormatCostTag(def.cost)) })
+	end
+	addButtonGrid(barItems, 3, 5, barrelButtons, function(id)
+		draftLoadout.barrel = id
+	end)
+	barrelDescLbl = addDescLabel(6)
+
+	-- AIM STYLE
+	addSectionTitle("AIM STYLE  (harder aim = more Points!)", 7)
+	local aimItems = {}
+	for _, id in ipairs(TankConfig.AIM_STYLE_ORDER) do
+		local def = TankConfig.AIM_STYLES[id]
+		table.insert(aimItems, { id = id, label = string.format("%s · %s", def.label, TankConfig.FormatCostTag(def.cost)) })
+	end
+	addButtonGrid(aimItems, 3, 8, aimStyleButtons, function(id)
 		draftLoadout.aimStyle = id
 	end)
+	aimStyleDescLbl = addDescLabel(9)
 
-	aimStyleDescLbl = Instance.new("TextLabel")
-	aimStyleDescLbl.Size = UDim2.new(1, -8, 0, 28)
-	aimStyleDescLbl.BackgroundTransparency = 1
-	aimStyleDescLbl.Text = TankConfig.AIM_STYLES.Center.desc
-	aimStyleDescLbl.TextWrapped = true
-	aimStyleDescLbl.TextXAlignment = Enum.TextXAlignment.Left
-	aimStyleDescLbl.TextColor3 = Color3.fromRGB(184, 198, 218)
-	aimStyleDescLbl.Font = Enum.Font.Gotham
-	aimStyleDescLbl.TextSize = 11
-	aimStyleDescLbl.LayoutOrder = 3
-	aimStyleDescLbl.Parent = scroll
-
-	addSectionTitle("WEAPONS (TIER 1 - 3)", 4)
-	local turretItems = {}
-	for _, id in ipairs(TankConfig.TURRET_ORDER) do
-		local t = TankConfig.TURRETS[id]
-		table.insert(turretItems, { id = id, label = string.format("T%d · %s", t.tier, t.label) })
-	end
-	addButtonGrid(turretItems, 2, 5, turretButtons, function(id)
-		draftLoadout.turret = id
-	end)
-
-	pointsRemainingLbl = addSectionTitle("STATPOINTS LEFT: 0 / 15", 6)
+	-- TRADE-OFF STATS (+X / -Y)
+	addSectionTitle("TRADE-OFF STATS  (1 pt each · every rank increases X, decreases Y)", 10)
 
 	for idx, entry in ipairs(TankConfig.STAT_ORDER) do
 		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, -8, 0, 30)
-		row.BackgroundColor3 = Color3.fromRGB(30, 35, 48)
+		row.Size = UDim2.new(1, -8, 0, 38)
+		row.BackgroundColor3 = Color3.fromRGB(28, 32, 42)
 		row.BorderSizePixel = 0
-		row.LayoutOrder = 10 + idx
+		row.LayoutOrder = 11 + idx
 		row.Parent = scroll
 		makeCorner(row, 6)
 
 		local nameL = Instance.new("TextLabel")
-		nameL.Size = UDim2.new(0.45, 0, 1, 0)
-		nameL.Position = UDim2.fromOffset(8, 0)
+		nameL.Size = UDim2.new(0.48, 0, 0, 18)
+		nameL.Position = UDim2.fromOffset(8, 2)
 		nameL.BackgroundTransparency = 1
 		nameL.Text = entry.label
 		nameL.TextXAlignment = Enum.TextXAlignment.Left
-		nameL.TextColor3 = Color3.fromRGB(230, 236, 246)
-		nameL.Font = Enum.Font.GothamMedium
+		nameL.TextColor3 = Color3.fromRGB(236, 240, 248)
+		nameL.Font = Enum.Font.GothamBold
 		nameL.TextSize = 12
 		nameL.Parent = row
 
+		local tradeL = Instance.new("TextLabel")
+		tradeL.Size = UDim2.new(0.48, 0, 0, 16)
+		tradeL.Position = UDim2.fromOffset(8, 19)
+		tradeL.BackgroundTransparency = 1
+		tradeL.Text = entry.tradeoff
+		tradeL.TextXAlignment = Enum.TextXAlignment.Left
+		tradeL.TextColor3 = Color3.fromRGB(218, 184, 114)
+		tradeL.Font = Enum.Font.GothamMedium
+		tradeL.TextSize = 10
+		tradeL.Parent = row
+
 		local barBg = Instance.new("Frame")
-		barBg.Size = UDim2.new(0.27, 0, 0, 8)
-		barBg.Position = UDim2.new(0.47, 0, 0.5, -4)
-		barBg.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+		barBg.Size = UDim2.new(0.24, 0, 0, 8)
+		barBg.Position = UDim2.new(0.51, 0, 0.5, -4)
+		barBg.BackgroundColor3 = Color3.fromRGB(16, 19, 26)
 		barBg.BorderSizePixel = 0
 		barBg.Parent = row
 		makeCorner(barBg, 4)
 
 		local fill = Instance.new("Frame")
 		fill.Size = UDim2.fromScale(0, 1)
-		fill.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
+		fill.BackgroundColor3 = Color3.fromRGB(72, 148, 224)
 		fill.BorderSizePixel = 0
 		fill.Parent = barBg
 		makeCorner(fill, 4)
 		statBarFills[entry.id] = fill
 
 		local minusBtn = Instance.new("TextButton")
-		minusBtn.Size = UDim2.fromOffset(24, 22)
-		minusBtn.Position = UDim2.new(1, -84, 0.5, -11)
+		minusBtn.Size = UDim2.fromOffset(24, 24)
+		minusBtn.Position = UDim2.new(1, -84, 0.5, -12)
 		minusBtn.BackgroundColor3 = Color3.fromRGB(54, 62, 78)
 		minusBtn.Text = "-"
 		minusBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -696,8 +796,8 @@ function LoadoutUI.Init()
 		makeCorner(minusBtn, 5)
 
 		local valLbl = Instance.new("TextLabel")
-		valLbl.Size = UDim2.fromOffset(24, 22)
-		valLbl.Position = UDim2.new(1, -58, 0.5, -11)
+		valLbl.Size = UDim2.fromOffset(24, 24)
+		valLbl.Position = UDim2.new(1, -58, 0.5, -12)
 		valLbl.BackgroundTransparency = 1
 		valLbl.Text = "0"
 		valLbl.TextColor3 = Color3.new(1, 1, 1)
@@ -707,8 +807,8 @@ function LoadoutUI.Init()
 		statValueLabels[entry.id] = valLbl
 
 		local plusBtn = Instance.new("TextButton")
-		plusBtn.Size = UDim2.fromOffset(24, 22)
-		plusBtn.Position = UDim2.new(1, -32, 0.5, -11)
+		plusBtn.Size = UDim2.fromOffset(24, 24)
+		plusBtn.Position = UDim2.new(1, -32, 0.5, -12)
 		plusBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 245)
 		plusBtn.Text = "+"
 		plusBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -728,7 +828,8 @@ function LoadoutUI.Init()
 
 		plusBtn.MouseButton1Click:Connect(function()
 			local cur = (draftLoadout.stats :: any)[entry.id] or 0
-			if cur < TankConfig.STAT_MAX and getUsedPoints(draftLoadout.stats) < TankConfig.STAT_BUDGET then
+			local pts = TankConfig.GetPointsBreakdown(draftLoadout)
+			if cur < TankConfig.STAT_MAX and pts.remaining > 0 then
 				(draftLoadout.stats :: any)[entry.id] = cur + 1
 				pushLiveLoadout()
 			end

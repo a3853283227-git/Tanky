@@ -1,5 +1,5 @@
 --!strict
--- ViewmodelController.luau: First-person viewmodel with real player Roblox R6 arms, 6 detailed 3D guns, Aim Style canting (Right-Offset / Sweep), ADS, slide/wallrun tilt, and Melee/Air-Slam bash animations.
+-- ViewmodelController.luau: Modular first-person viewmodel with real Roblox R6 arms, live FireMode + Barrel assembly, 2D Aim Style angling (Right-Offset / Sweep / Blink), ADS, and Melee/Air-Slam animations.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,19 +16,20 @@ local DARK_STEEL = Color3.fromRGB(30, 33, 38)
 local POLYMER = Color3.fromRGB(58, 60, 64)
 local BARREL_STEEL = Color3.fromRGB(78, 84, 92)
 local WOOD_GRIP = Color3.fromRGB(108, 76, 54)
+local BRASS = Color3.fromRGB(196, 162, 86)
 local OPTIC_LENS = Color3.fromRGB(115, 155, 185)
 local RED_DOT = Color3.fromRGB(235, 76, 68)
 
 local vmModel: Model? = nil
 local vmRoot: Part? = nil
-local vmMuzzleOffset: CFrame = CFrame.new(0, 0.08, -2.5)
+local vmMuzzleOffset: CFrame = CFrame.new(0, 0.06, -2.7)
 local pumpPart: Part? = nil
 local pumpBaseOffset: CFrame? = nil
 local leftArmPart: Part? = nil
 local leftArmBaseOffset: CFrame? = nil
 local boltPart: Part? = nil
 local boltBaseOffset: CFrame? = nil
-local currentWeaponId = ""
+local currentGunKey = ""
 local currentTeam = "Blue"
 
 -- Spring states
@@ -54,61 +55,9 @@ local reloadTilt = 0
 local meleePhase = 0
 local meleeIsSlam = false
 local smoothAimOffX = 0
+local smoothAimOffY = 0
 
 local wasGrounded = true
-
-type WeaponOffsets = {
-	hip: CFrame,
-	ads: CFrame,
-	recoilZ: number,
-	recoilPitch: number,
-	adsFov: number,
-}
-
-local WEAPON_OFFSETS: { [string]: WeaponOffsets } = {
-	AssaultRifle = {
-		hip = CFrame.new(0.76, -0.72, -1.95),
-		ads = CFrame.new(0.0, -0.44, -1.35),
-		recoilZ = 0.22,
-		recoilPitch = 0.08,
-		adsFov = 54,
-	},
-	SMG = {
-		hip = CFrame.new(0.72, -0.7, -1.78),
-		ads = CFrame.new(0.0, -0.42, -1.25),
-		recoilZ = 0.16,
-		recoilPitch = 0.06,
-		adsFov = 58,
-	},
-	Shotgun = {
-		hip = CFrame.new(0.78, -0.76, -1.95),
-		ads = CFrame.new(0.0, -0.46, -1.42),
-		recoilZ = 0.48,
-		recoilPitch = 0.24,
-		adsFov = 58,
-	},
-	PiercingDMR = {
-		hip = CFrame.new(0.78, -0.74, -2.05),
-		ads = CFrame.new(0.0, -0.49, -1.25),
-		recoilZ = 0.36,
-		recoilPitch = 0.16,
-		adsFov = 42,
-	},
-	GrenadeLauncher = {
-		hip = CFrame.new(0.82, -0.8, -1.9),
-		ads = CFrame.new(0.0, -0.52, -1.35),
-		recoilZ = 0.52,
-		recoilPitch = 0.28,
-		adsFov = 56,
-	},
-	GigaSniper = {
-		hip = CFrame.new(0.86, -0.8, -2.15),
-		ads = CFrame.new(0.0, -0.68, -1.25),
-		recoilZ = 1.2,
-		recoilPitch = 0.55,
-		adsFov = 36,
-	},
-}
 
 local function makeVMPart(name: string, size: Vector3, offset: CFrame, color: Color3, mat: Enum.Material?, shape: Enum.PartType?, parent: Instance, root: Part): Part
 	local p = Instance.new("Part")
@@ -145,7 +94,6 @@ local function destroyViewmodel()
 	end
 end
 
--- Computes exact R6 arm CFrame & length from shoulderPos (+Y sleeve end) to handPos (-Y hand end)
 local function computeR6ArmTransform(shoulderPos: Vector3, handPos: Vector3): (CFrame, number)
 	local diff = handPos - shoulderPos
 	local len = math.max(0.4, diff.Magnitude)
@@ -161,7 +109,7 @@ local function computeR6ArmTransform(shoulderPos: Vector3, handPos: Vector3): (C
 	return CFrame.fromMatrix(mid, rightAxis, upAxis, backAxis), len
 end
 
-local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
+local function buildRealPlayerR6Arms(m: Model, root: Part, fireMode: string, barrelId: string)
 	local char = localPlayer.Character
 
 	local hum = Instance.new("Humanoid")
@@ -219,10 +167,11 @@ local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 	local rightCF, rightLen = computeR6ArmTransform(rightShoulderPos, rightHandPos)
 	makeVMPart("Right Arm", Vector3.new(0.38, rightLen, 0.38), rightCF, rightColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
 
-	local leftHandZ = if weaponId == "SMG"
-		then -0.62
-		elseif weaponId == "Shotgun" then -1.25
-		elseif weaponId == "GigaSniper" then -1.38
+	local leftHandZ = if barrelId == "SawedOff"
+		then -0.68
+		elseif fireMode == "Rapid" then -0.72
+		elseif fireMode == "Scatter" then -1.22
+		elseif barrelId == "Giga" then -1.36
 		else -1.12
 	local leftHandPos = Vector3.new(-0.06, -0.28, leftHandZ)
 	local leftShoulderPos = Vector3.new(-1.32, -0.94, 0.72)
@@ -231,7 +180,7 @@ local function buildRealPlayerR6Arms(m: Model, root: Part, weaponId: string)
 	leftArmPart = makeVMPart("Left Arm", Vector3.new(0.38, leftLen, 0.38), leftCF, leftColor, Enum.Material.SmoothPlastic, Enum.PartType.Block, m, root)
 end
 
-local function buildViewmodel(weaponId: string, teamName: string)
+local function buildViewmodel(fireMode: string, barrelId: string, teamName: string)
 	destroyViewmodel()
 
 	local cam = workspace.CurrentCamera
@@ -262,81 +211,84 @@ local function buildViewmodel(weaponId: string, teamName: string)
 		return makeVMPart(name, size, off, col, mat, shape, m, root)
 	end
 
-	buildRealPlayerR6Arms(m, root, weaponId)
+	buildRealPlayerR6Arms(m, root, fireMode, barrelId)
 
-	if weaponId == "SMG" then
-		add("Receiver", Vector3.new(0.28, 0.36, 1.35), CFrame.new(0, 0, -0.15), GUNMETAL, Enum.Material.Metal)
-		boltBaseOffset = CFrame.new(0.15, 0.06, -0.1)
-		boltPart = add("Bolt", Vector3.new(0.06, 0.1, 0.34), boltBaseOffset :: CFrame, BARREL_STEEL, Enum.Material.Metal)
+	-- 1. FIRE MODE BODY (Receiver, Bolt/Pump, Magazine, Optic)
+	if fireMode == "Rapid" then
+		add("Receiver", Vector3.new(0.26, 0.34, 1.3), CFrame.new(0, 0, -0.15), GUNMETAL, Enum.Material.Metal)
+		boltBaseOffset = CFrame.new(0.14, 0.06, -0.1)
+		boltPart = add("Bolt", Vector3.new(0.06, 0.1, 0.32), boltBaseOffset :: CFrame, BARREL_STEEL, Enum.Material.Metal)
 		add("Grip", Vector3.new(0.22, 0.44, 0.24), CFrame.new(0, -0.32, 0.22) * CFrame.Angles(math.rad(15), 0, 0), POLYMER, Enum.Material.SmoothPlastic)
 		add("StickMag", Vector3.new(0.18, 0.76, 0.22), CFrame.new(0, -0.45, -0.42) * CFrame.Angles(math.rad(-10), 0, 0), DARK_STEEL, Enum.Material.Metal)
-		add("Suppressor", Vector3.new(0.85, 0.2, 0.2), CFrame.new(0, 0.05, -1.18) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("SightBase", Vector3.new(0.22, 0.06, 0.34), CFrame.new(0, 0.21, -0.1), DARK_STEEL, Enum.Material.Metal)
-		add("SightFrameL", Vector3.new(0.03, 0.2, 0.06), CFrame.new(-0.1, 0.32, -0.1), DARK_STEEL, Enum.Material.Metal)
-		add("SightFrameR", Vector3.new(0.03, 0.2, 0.06), CFrame.new(0.1, 0.32, -0.1), DARK_STEEL, Enum.Material.Metal)
-		add("SightTop", Vector3.new(0.23, 0.03, 0.06), CFrame.new(0, 0.42, -0.1), DARK_STEEL, Enum.Material.Metal)
-		add("RedDot", Vector3.new(0.025, 0.025, 0.025), CFrame.new(0, 0.33, -0.1), RED_DOT, Enum.Material.Neon)
-		vmMuzzleOffset = CFrame.new(0, 0.05, -1.65)
-	elseif weaponId == "Shotgun" then
-		add("Receiver", Vector3.new(0.3, 0.38, 1.25), CFrame.new(0, 0, -0.05), GUNMETAL, Enum.Material.Metal)
-		add("Stock", Vector3.new(0.26, 0.38, 0.9), CFrame.new(0, -0.08, 0.9) * CFrame.Angles(math.rad(-8), 0, 0), WOOD_GRIP, Enum.Material.Wood)
-		add("TopBarrel", Vector3.new(2.05, 0.18, 0.18), CFrame.new(0, 0.11, -1.62) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("MagTube", Vector3.new(1.75, 0.16, 0.16), CFrame.new(0, -0.06, -1.48) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		pumpBaseOffset = CFrame.new(0, -0.09, -1.25)
-		pumpPart = add("PumpForend", Vector3.new(0.34, 0.26, 0.82), pumpBaseOffset :: CFrame, WOOD_GRIP, Enum.Material.Wood)
-		add("FrontBead", Vector3.new(0.05, 0.07, 0.05), CFrame.new(0, 0.23, -2.52), Color3.fromRGB(224, 184, 92), Enum.Material.Metal)
-		add("RearSightL", Vector3.new(0.05, 0.08, 0.1), CFrame.new(-0.08, 0.23, 0.2), DARK_STEEL, Enum.Material.Metal)
-		add("RearSightR", Vector3.new(0.05, 0.08, 0.1), CFrame.new(0.08, 0.23, 0.2), DARK_STEEL, Enum.Material.Metal)
-		vmMuzzleOffset = CFrame.new(0, 0.11, -2.7)
-	elseif weaponId == "PiercingDMR" then
-		add("Receiver", Vector3.new(0.28, 0.38, 1.55), CFrame.new(0, 0, -0.1), GUNMETAL, Enum.Material.Metal)
-		boltBaseOffset = CFrame.new(0.16, 0.07, -0.05)
-		boltPart = add("Bolt", Vector3.new(0.06, 0.1, 0.38), boltBaseOffset :: CFrame, BARREL_STEEL, Enum.Material.Metal)
-		add("Handguard", Vector3.new(0.28, 0.28, 1.35), CFrame.new(0, 0.03, -1.45), DARK_STEEL, Enum.Material.Metal)
-		add("Barrel", Vector3.new(1.35, 0.14, 0.14), CFrame.new(0, 0.06, -2.72) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("BoxMag", Vector3.new(0.2, 0.52, 0.38), CFrame.new(0, -0.4, -0.4), DARK_STEEL, Enum.Material.Metal)
+		add("SightBase", Vector3.new(0.22, 0.06, 0.34), CFrame.new(0, 0.20, -0.1), DARK_STEEL, Enum.Material.Metal)
+		add("SightFrameL", Vector3.new(0.03, 0.2, 0.06), CFrame.new(-0.1, 0.31, -0.1), DARK_STEEL, Enum.Material.Metal)
+		add("SightFrameR", Vector3.new(0.03, 0.2, 0.06), CFrame.new(0.1, 0.31, -0.1), DARK_STEEL, Enum.Material.Metal)
+		add("SightTop", Vector3.new(0.23, 0.03, 0.06), CFrame.new(0, 0.41, -0.1), DARK_STEEL, Enum.Material.Metal)
+		add("RedDot", Vector3.new(0.025, 0.025, 0.025), CFrame.new(0, 0.32, -0.1), RED_DOT, Enum.Material.Neon)
+	elseif fireMode == "Heavy" then
+		add("Receiver", Vector3.new(0.3, 0.4, 1.55), CFrame.new(0, 0, -0.12), DARK_STEEL, Enum.Material.Metal)
+		boltBaseOffset = CFrame.new(0.18, 0.08, 0.02)
+		boltPart = add("HeavyBolt", Vector3.new(0.14, 0.1, 0.38), boltBaseOffset :: CFrame, BARREL_STEEL, Enum.Material.Metal)
+		add("BoxMag", Vector3.new(0.22, 0.54, 0.4), CFrame.new(0, -0.42, -0.4), GUNMETAL, Enum.Material.Metal)
 		add("ScopeMount", Vector3.new(0.16, 0.12, 0.72), CFrame.new(0, 0.24, -0.15), DARK_STEEL, Enum.Material.Metal)
 		add("ScopeTube", Vector3.new(1.15, 0.28, 0.28), CFrame.new(0, 0.42, -0.22) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("ScopeFrontLens", Vector3.new(0.05, 0.23, 0.23), CFrame.new(0, 0.42, -0.8) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
-		vmMuzzleOffset = CFrame.new(0, 0.06, -3.45)
-	elseif weaponId == "GrenadeLauncher" then
-		add("Frame", Vector3.new(0.38, 0.44, 1.25), CFrame.new(0, 0.02, -0.05), GUNMETAL, Enum.Material.Metal)
-		add("Drum", Vector3.new(0.68, 0.84, 0.84), CFrame.new(0, -0.08, -0.58) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("Barrel", Vector3.new(1.3, 0.42, 0.42), CFrame.new(0, 0.09, -1.52) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("MuzzleCollar", Vector3.new(0.18, 0.48, 0.48), CFrame.new(0, 0.09, -2.14) * CFrame.Angles(0, math.rad(90), 0), palette.accent, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("LeafSightL", Vector3.new(0.04, 0.22, 0.06), CFrame.new(-0.12, 0.34, -0.9), DARK_STEEL, Enum.Material.Metal)
-		add("LeafSightR", Vector3.new(0.04, 0.22, 0.06), CFrame.new(0.12, 0.34, -0.9), DARK_STEEL, Enum.Material.Metal)
-		vmMuzzleOffset = CFrame.new(0, 0.09, -2.3)
-	elseif weaponId == "GigaSniper" then
-		add("HeavyReceiver", Vector3.new(0.42, 0.56, 2.0), CFrame.new(0, 0.02, -0.25), DARK_STEEL, Enum.Material.Metal)
-		boltBaseOffset = CFrame.new(0.24, 0.1, 0.1)
-		boltPart = add("HeavyBolt", Vector3.new(0.18, 0.12, 0.42), boltBaseOffset :: CFrame, BARREL_STEEL, Enum.Material.Metal)
-		add("HeavyMag", Vector3.new(0.3, 0.72, 0.62), CFrame.new(0, -0.48, -0.45), GUNMETAL, Enum.Material.Metal)
-		add("FlutedBarrel", Vector3.new(3.8, 0.24, 0.24), CFrame.new(0, 0.1, -3.05) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("MuzzleBrake", Vector3.new(0.62, 0.42, 0.85), CFrame.new(0, 0.1, -5.2), DARK_STEEL, Enum.Material.Metal)
-		add("HazardBand", Vector3.new(0.64, 0.12, 0.2), CFrame.new(0, 0.1, -5.0), Color3.fromRGB(196, 118, 42), Enum.Material.Metal)
-		add("MegaScope", Vector3.new(1.6, 0.38, 0.38), CFrame.new(0, 0.52, -0.35) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
-		add("ScopeGlass", Vector3.new(0.06, 0.32, 0.32), CFrame.new(0, 0.52, -1.16) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
-		vmMuzzleOffset = CFrame.new(0, 0.1, -5.7)
-	else -- AssaultRifle
+		add("ScopeLens", Vector3.new(0.05, 0.23, 0.23), CFrame.new(0, 0.42, -0.8) * CFrame.Angles(0, math.rad(90), 0), OPTIC_LENS, Enum.Material.Glass, Enum.PartType.Cylinder)
+	elseif fireMode == "Scatter" then
+		add("Receiver", Vector3.new(0.32, 0.38, 1.25), CFrame.new(0, 0, -0.05), GUNMETAL, Enum.Material.Metal)
+		add("Stock", Vector3.new(0.26, 0.38, 0.9), CFrame.new(0, -0.08, 0.9) * CFrame.Angles(math.rad(-8), 0, 0), WOOD_GRIP, Enum.Material.Wood)
+		pumpBaseOffset = CFrame.new(0, -0.1, -1.2)
+		pumpPart = add("PumpForend", Vector3.new(0.34, 0.26, 0.8), pumpBaseOffset :: CFrame, WOOD_GRIP, Enum.Material.Wood)
+		add("RearSightL", Vector3.new(0.05, 0.08, 0.1), CFrame.new(-0.08, 0.23, 0.2), DARK_STEEL, Enum.Material.Metal)
+		add("RearSightR", Vector3.new(0.05, 0.08, 0.1), CFrame.new(0.08, 0.23, 0.2), DARK_STEEL, Enum.Material.Metal)
+	elseif fireMode == "SingleShot" then
+		add("Receiver", Vector3.new(0.26, 0.34, 1.38), CFrame.new(0, 0, -0.08), BARREL_STEEL, Enum.Material.Metal)
+		add("WoodStock", Vector3.new(0.26, 0.4, 1.15), CFrame.new(0, -0.12, 1.0) * CFrame.Angles(math.rad(-10), 0, 0), WOOD_GRIP, Enum.Material.Wood)
+		boltBaseOffset = CFrame.new(0.14, 0.22, 0.24)
+		boltPart = add("BrassHammer", Vector3.new(0.12, 0.24, 0.18), boltBaseOffset :: CFrame, BRASS, Enum.Material.Metal)
+		add("IronL", Vector3.new(0.04, 0.12, 0.08), CFrame.new(-0.07, 0.22, 0.1), DARK_STEEL, Enum.Material.Metal)
+		add("IronR", Vector3.new(0.04, 0.12, 0.08), CFrame.new(0.07, 0.22, 0.1), DARK_STEEL, Enum.Material.Metal)
+	else -- Auto
 		add("Receiver", Vector3.new(0.28, 0.38, 1.4), CFrame.new(0, 0, -0.1), GUNMETAL, Enum.Material.Metal)
 		boltBaseOffset = CFrame.new(0.15, 0.06, -0.1)
 		boltPart = add("Bolt", Vector3.new(0.06, 0.1, 0.34), boltBaseOffset :: CFrame, BARREL_STEEL, Enum.Material.Metal)
-		add("Handguard", Vector3.new(0.26, 0.28, 1.05), CFrame.new(0, 0.02, -1.28), POLYMER, Enum.Material.SmoothPlastic)
 		add("CurvedMag", Vector3.new(0.2, 0.65, 0.3), CFrame.new(0, -0.44, -0.42) * CFrame.Angles(math.rad(-14), 0, 0), DARK_STEEL, Enum.Material.Metal)
-		add("Barrel", Vector3.new(0.95, 0.14, 0.14), CFrame.new(0, 0.05, -2.2) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
 		add("OpticBase", Vector3.new(0.22, 0.06, 0.42), CFrame.new(0, 0.22, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("OpticL", Vector3.new(0.03, 0.2, 0.08), CFrame.new(-0.1, 0.33, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("OpticR", Vector3.new(0.03, 0.2, 0.08), CFrame.new(0.1, 0.33, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("OpticTop", Vector3.new(0.23, 0.03, 0.08), CFrame.new(0, 0.43, -0.12), DARK_STEEL, Enum.Material.Metal)
 		add("RedDot", Vector3.new(0.024, 0.024, 0.024), CFrame.new(0, 0.34, -0.12), RED_DOT, Enum.Material.Neon)
+	end
+
+	-- 2. BARREL MODULE (Front Assembly + Muzzle Tip)
+	if barrelId == "Piercer" then
+		add("PiercerHandguard", Vector3.new(0.28, 0.28, 1.35), CFrame.new(0, 0.03, -1.45), DARK_STEEL, Enum.Material.Metal)
+		add("PiercerBarrel", Vector3.new(1.5, 0.14, 0.14), CFrame.new(0, 0.06, -2.8) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		add("PiercerCollar", Vector3.new(0.22, 0.24, 0.24), CFrame.new(0, 0.06, -3.4) * CFrame.Angles(0, math.rad(90), 0), palette.accent, Enum.Material.Metal, Enum.PartType.Cylinder)
+		vmMuzzleOffset = CFrame.new(0, 0.06, -3.65)
+	elseif barrelId == "Explosive" then
+		add("Drum", Vector3.new(0.64, 0.78, 0.78), CFrame.new(0, -0.08, -0.82) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		add("LauncherBarrel", Vector3.new(1.25, 0.4, 0.4), CFrame.new(0, 0.09, -1.72) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		add("MuzzleCollar", Vector3.new(0.18, 0.46, 0.46), CFrame.new(0, 0.09, -2.32) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(196, 118, 42), Enum.Material.Metal, Enum.PartType.Cylinder)
+		vmMuzzleOffset = CFrame.new(0, 0.09, -2.5)
+	elseif barrelId == "SawedOff" then
+		add("StubbyL", Vector3.new(0.75, 0.15, 0.15), CFrame.new(-0.08, 0.06, -1.12) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		add("StubbyR", Vector3.new(0.75, 0.15, 0.15), CFrame.new(0.08, 0.06, -1.12) * CFrame.Angles(0, math.rad(90), 0), DARK_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		vmMuzzleOffset = CFrame.new(0, 0.06, -1.55)
+	elseif barrelId == "Giga" then
+		add("FlutedBarrel", Vector3.new(3.7, 0.24, 0.24), CFrame.new(0, 0.1, -2.9) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
+		add("MuzzleBrake", Vector3.new(0.6, 0.4, 0.84), CFrame.new(0, 0.1, -5.05), DARK_STEEL, Enum.Material.Metal)
+		add("HazardBand", Vector3.new(0.62, 0.12, 0.2), CFrame.new(0, 0.1, -4.85), Color3.fromRGB(196, 118, 42), Enum.Material.Metal)
+		vmMuzzleOffset = CFrame.new(0, 0.1, -5.55)
+	else -- Standard
+		add("Handguard", Vector3.new(0.26, 0.28, 1.05), CFrame.new(0, 0.02, -1.28), POLYMER, Enum.Material.SmoothPlastic)
+		add("Barrel", Vector3.new(0.95, 0.14, 0.14), CFrame.new(0, 0.05, -2.2) * CFrame.Angles(0, math.rad(90), 0), BARREL_STEEL, Enum.Material.Metal, Enum.PartType.Cylinder)
 		vmMuzzleOffset = CFrame.new(0, 0.05, -2.75)
 	end
 
 	m.Parent = cam
 	vmModel = m
 	vmRoot = root
-	currentWeaponId = weaponId
+	currentGunKey = fireMode .. "|" .. barrelId
 	currentTeam = teamName
 	equipProgress = 0
 end
@@ -348,18 +300,19 @@ function ViewmodelController.GetMuzzleWorldPosition(): Vector3?
 	return nil
 end
 
-function ViewmodelController.NotifyFire(weaponId: string)
-	local cfg = WEAPON_OFFSETS[weaponId] or WEAPON_OFFSETS.AssaultRifle
+function ViewmodelController.NotifyFire(fireMode: string, barrelId: string)
+	local fm = TankConfig.FIRE_MODES[fireMode] or TankConfig.FIRE_MODES.Auto
 	local adsScale = if adsAlpha > 0.5 then 0.65 else 1.0
-	recoilZVel += cfg.recoilZ * 26 * adsScale
-	recoilPitchVel += cfg.recoilPitch * 22 * adsScale
+	local gigaBoost = if barrelId == "Giga" then 2.6 else 1.0
+	recoilZVel += fm.recoilZ * 26 * adsScale * gigaBoost
+	recoilPitchVel += fm.recoilPitch * 22 * adsScale * gigaBoost
 	recoilRollVel += ((math.random() - 0.5) * 2) * 1.4 * adsScale
 	boltKick = 1.0
 
-	if weaponId == "Shotgun" then
+	if fireMode == "Scatter" then
 		pumpPhase = 1.0
 	end
-	if weaponId == "PiercingDMR" or weaponId == "GrenadeLauncher" then
+	if fireMode == "Heavy" or fireMode == "SingleShot" or barrelId == "Explosive" then
 		reloadTilt = 1.0
 	end
 end
@@ -372,10 +325,13 @@ function ViewmodelController.NotifyMelee(isAirSlam: boolean)
 	end
 end
 
-function ViewmodelController.GetTargetFOV(weaponId: string, isAiming: boolean, isSliding: boolean, isWallrunning: boolean): number
+function ViewmodelController.GetTargetFOV(fireMode: string, barrelId: string, isAiming: boolean, isSliding: boolean, isWallrunning: boolean): number
 	if isAiming then
-		local cfg = WEAPON_OFFSETS[weaponId] or WEAPON_OFFSETS.AssaultRifle
-		return cfg.adsFov
+		if barrelId == "Giga" then
+			return 38
+		end
+		local fm = TankConfig.FIRE_MODES[fireMode] or TankConfig.FIRE_MODES.Auto
+		return fm.adsFov
 	end
 	if isSliding then
 		return 78
@@ -389,7 +345,8 @@ end
 function ViewmodelController.Update(
 	dt: number,
 	visible: boolean,
-	weaponId: string,
+	fireMode: string,
+	barrelId: string,
 	teamName: string,
 	mouseDeltaX: number,
 	mouseDeltaY: number,
@@ -398,7 +355,8 @@ function ViewmodelController.Update(
 	vertVel: number,
 	isAimingDownSights: boolean,
 	isSliding: boolean,
-	aimOffsetX: number
+	aimOffsetX: number,
+	aimOffsetY: number
 )
 	if not visible then
 		if vmModel then
@@ -413,8 +371,9 @@ function ViewmodelController.Update(
 		return
 	end
 
-	if not vmModel or currentWeaponId ~= weaponId or currentTeam ~= teamName then
-		buildViewmodel(weaponId, teamName)
+	local gunKey = fireMode .. "|" .. barrelId
+	if not vmModel or currentGunKey ~= gunKey or currentTeam ~= teamName then
+		buildViewmodel(fireMode, barrelId, teamName)
 	end
 	if not vmModel or not vmRoot then
 		return
@@ -453,6 +412,7 @@ function ViewmodelController.Update(
 	slideAlpha += (targetSlide - slideAlpha) * math.clamp(safeDt * 12, 0, 1)
 
 	smoothAimOffX += (aimOffsetX - smoothAimOffX) * math.clamp(safeDt * 18, 0, 1)
+	smoothAimOffY += (aimOffsetY - smoothAimOffY) * math.clamp(safeDt * 18, 0, 1)
 
 	equipProgress = math.min(1, equipProgress + safeDt * 4.5)
 	local equipEase = 1 - (1 - equipProgress) ^ 3
@@ -480,13 +440,15 @@ function ViewmodelController.Update(
 		meleePhase = math.max(0, meleePhase - safeDt * (if meleeIsSlam then 2.6 else 3.8))
 	end
 
-	local cfg = WEAPON_OFFSETS[weaponId] or WEAPON_OFFSETS.AssaultRifle
-	-- Shift ADS & hip gun cleanly toward off-center or sweeping crosshair!
-	local adsOffCF = cfg.ads * CFrame.new(smoothAimOffX * 1.45, 0, 0)
-	local hipOffCF = cfg.hip * CFrame.new(smoothAimOffX * 0.75, 0, 0)
+	local hipBase = CFrame.new(0.76, -0.73, if barrelId == "Giga" then -2.1 else -1.94)
+	local adsBase = CFrame.new(0.0, if fireMode == "Heavy" then -0.50 else -0.44, -1.34)
+
+	local adsOffCF = adsBase * CFrame.new(smoothAimOffX * 1.45, -smoothAimOffY * 0.75, 0)
+	local hipOffCF = hipBase * CFrame.new(smoothAimOffX * 0.75, -smoothAimOffY * 0.45, 0)
 	local baseOffset = hipOffCF:Lerp(adsOffCF, adsAlpha)
 
 	local aimYawRad = -smoothAimOffX * 1.15
+	local aimPitchRad = -smoothAimOffY * 0.85
 	local aimCantRoll = -smoothAimOffX * 0.35
 
 	local meleeWave = math.sin(meleePhase * math.pi)
@@ -506,7 +468,7 @@ function ViewmodelController.Update(
 		swayY - bobY + landDip + equipDrop + slideDrop + meleeY,
 		recoilZ + meleeZ
 	) * CFrame.Angles(
-		recoilPitch + equipPitch + swayY * 0.9 + meleePitch,
+		recoilPitch + equipPitch + swayY * 0.9 + aimPitchRad + meleePitch,
 		swayX * 1.4 + aimYawRad + meleeYaw,
 		recoilRoll + tiltRoll + aimCantRoll + meleeRoll
 	)
