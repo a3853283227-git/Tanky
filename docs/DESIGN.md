@@ -9,30 +9,37 @@
 
 ---
 
-## 1. Kernvisie & Basisspeler
+## 1. Kernvisie & Basisspeler (Join-status)
 - **Genre & stijl**: Roblox **First-Person Only Shooter** (geëvolueerd uit het oorspronkelijke 3D arcade tank-idee), **niet realistisch**, strak en kleurrijk (arcade).
 - **50/50 Aim & Build/Tactiek**: Weg van saaie Roblox 1v1-shooters waar je snel de aim-skillcap bereikt en elk potje hetzelfde speelt.
 - **Zichtbaar lichaam in 1P**: Wanneer je naar beneden kijkt zie je je eigen torso en benen (R6 viewmodel-armen).
-- **Kale basisspeler (default)**: Alleen standaard lopen (`WASD`), springen, **Reload** (magazijn + herladen) en schieten.
-- **Geen gratis extra's**: Crouch, Slide, Wallrun, Air-Slam en door muren schieten zitten *niet* standaard op de speler — deze moeten allemaal eigen **Trade-offs** worden.
+- **Standaard start-loadout bij joinen**:
+  - **Slot 1**: Automatic (`0 pts`)
+  - **Slot 2**: Pistol (`0 pts`)
+  - **Slot 3**: Melee (`0 pts`)
+  - **Stats**: gebalanceerd (`0`)
+  - **Radar-vorm**: gebalanceerde symmetrische vorm (`50%` op elke hoek)
+  - **Points bij joinen**: **`0 Points`**
+- **Kale basiscontrols**: Alleen standaard lopen (`WASD`), springen, **Reload** (magazijn + herladen) en schieten. Crouch, Slide, Wallrun, Air-Slam en door muren schieten zitten *niet* standaard op de speler — alles is een bewuste **Trade-off**.
 - **Sloopbare dekking/muren**: Muren en dekking zijn sloopbaar (vloer blijft heel voor nu).
 
 ---
 
-## 2. Unified Points & Leveling (Nul Power-Creep)
-- **Eén Points-budget**: Geen aparte statpoints meer, maar één algemene **Points**-pot om vrij te herverdelen (voor potjes en tussen duelrondes).
-- **Kosten & opbrengsten**:
-  - Sterke items/abilities **kosten Points** (`-X`).
-  - Basisopties kosten **`0` Points**.
-  - Handicaps en risicovolle keuzes **geven juist Points** (`+X`).
-- **Elke stat is een `+X / -Y` Trade-off**: Elk punt dat je uitgeeft verhoogt X én verlaagt Y (`Power`, `Rapid Fire`, `Plating`, `Agility`, `Impact`, `Caliber`).
+## 2. Zero-Sum `0 Points` Economie & Leveling (Nul Power-Creep)
+- **Start op `0 Points`**: Je krijgt geen gratis punten om te spenderen bij joinen. Wil je *iets* extra kopen (zoals movement abilities, betere lopen, granaten of stat-boosts), dan **moet** je eerst iets inleveren!
+- **Movement-builds betalen een echte prijs**: Bepaalde movement-builds (bijv. *Wallrun + Slide + Air-Slam + Fists*) moeten wapens (zoals Slot 1 Automatic of Slot 2 Pistol) en/of stats inleveren.
+- **Elke hoek kan omhoog én omlaag**:
+  - **Stat verhogen / ability kopen (`-Points`)**: trekt de hoek naar buiten.
+  - **Basisoptie (`0 Points`)**: neutraal / gebalanceerd.
+  - **Stat verlagen / slot verkopen / handicap nemen (`+Points`)**: trekt de hoek naar binnen en levert Points op.
+- **Anti-misbruik afhankelijkheden**: Gun-handicaps (zoals *Single-Shot* of *Sawed-Off*) zijn geblokkeerd wanneer je geen gun meer hebt (zodat niemand gratis Points kan farmen).
 - **Permanente progressie (Leveling)**: Door te levelen unlock je nieuwe **Trade-offs** — maar een hoger level geeft **niet automatisch een sterkere build** (eerlijke PvP, bredere gereedschapskist).
 
 ---
 
-## 3. Losse Wapenslots (`1`, `2`, `3`...)
-- Wapens zitten niet vast in één vaste indeling; je koopt **losse wapenslots** uit dezelfde Points-pot.
-- **Geen Gun (`+6 pts`)**: maakt een volledige granaatbuild of melee-build mogelijk.
+## 3. Losse Wapenslots (`1`, `2`, `3`)
+- Standaard gevuld met **1: Automatic**, **2: Pistol**, **3: Melee** (elk `0 pts`).
+- Elk slot kan **verkocht (leeggemaakt)** worden voor **`+Points`** (bijv. Slot 1 `+5`, Slot 2 `+2`, Slot 3 `+2`) óf omgeruild/geüpgraded naar een Granaat, Riot Shield, Fists, Melee Block/Deflect, Air-Slam of speciale loop (`-Points`).
 - **Reload Trade-offs**:
   - **Reload** is de default.
   - **No Reload**: optie om niet te hoeven herladen, in ruil voor een **tragere firerate**.

@@ -76,3 +76,10 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 68. > Idee voor de trade-off gui: in ditd heb je in de storage gui dat je alle stats kan zien van je character in een vorm die weergeeft hoeveel je stat is bij elke hoek. Zoiets kunnen we ook maken voor trade-off
 69. > Dan kun je op een uiteinde / stat klikken zodat je een lijst van trade-offs krijgt die die stat beïnvloeden. Zelfs "points" kan een "stat" zijn, en "risk" of "difficulty" ook.
 70. > Go.
+71. > Satisfying wanneer je ook de vorm ziet bewegen
+72. > Insane man *(+ bijlage: mobile screenshot van de interactieve Radar-GUI)*
+73. > Is 411 versions normaal of veel voor een release van een game?
+74. > Slot 1, 2, 3 / Slot 1: automatic / Slot 2: pistol / Slot 3: melee / Stats: balanced / Shape: balanced
+75. > En ik wil dat je 0 punten hebt om te spenderen wanneer je joint
+76. > Ja. Bepaalde movement builds moeten wapens en stats inleveren
+77. > Go, en laat het zien in de gui
