@@ -62,3 +62,6 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 54. > lijkt me ook cool als je met je fists muren en de grond kan slaan om te stuiteren / een speed boost te krijgen
 55. > ligt eraan of je wallbreak hebt
 56. > go
+57. > Ik weet alleen nog niet hoe het menu eruitziet waar je de tradeoffs kan kiezen
+58. > Kun je een voorbeeldgui bij 1 maken?
+59. > Kun je hem voor mobile maken? Mn scherm is 50% minder breed dan op pc, dus ik zie alle gui onderelkaar. Go

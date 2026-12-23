@@ -107,3 +107,12 @@ Belangrijk aandachtspunt: pure client-side beperkingen zijn op Roblox makkelijk 
 - **Team-matches bij leavers (nooit annuleren)**: als iemand niet kan joinen in een 3v3/4v4 begint de game toch, met **Points-overdracht** en/of **minder verlies bij nederlaag en meer winst bij overwinning** voor het kleinere team.
 - **Custom Servers met eigen regels**: spelers maken eigen servers met in-game regels/sliders zonder extra moderatie-gedoe.
 - **Eigen maps bouwen (vooraf ingevulde prefab-grids)**: bouwen met grote prefabs + **verplichte spiegel-modus** (eerlijke PvP + minimaal misbruikrisico) + report-knop.
+
+---
+
+## 10. Loadout GUI ("De Weegschaal")
+- **2-koloms Weegschaal (ook op mobile/smalle schermen altijd naast elkaar!)**:
+  - **Links = `GEEF (+Points)`** (handicaps, risico's en Aim Styles).
+  - **Rechts = `NEEM (-Points)`** (losse wapenslots, movement abilities, Wallbreak en `+X/-Y` stats).
+- **3 gesynchroniseerde categorie-tabs** (*Wapens*, *Movement*, *Aim & Stats*) zodat bijbehorende `+` en `-` keuzes altijd recht tegenover elkaar staan zonder eindeloos scrollen.
+- **Sticky balansbalk bovenaan** (live Points + kantelende weegschaal + snelle presets) en **sticky hotbar onderaan**.
