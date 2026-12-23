@@ -55,3 +55,10 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 47. > "Trade-off" klinkt ook als een coole fps naam. wat zijn nog meer passende namen?
 48. > Zero Sum en Give & Take
 49. > alles wat ik schrijf bewaren + wat ik zeg dat goede ideeën zijn van jou. (ook hiervoor). niets doen totdat ik "go" zeg. go.
+50. > ook cool als je met een melee kogels kan blocken / deflecten / terug kan deflecten naar waar je aimt. je moet wel timen: als een kogel je niet raakt, ben je kwetsbaar voor een seconde: lagere movement speed + je kan niet een andere movement optie nemen
+51. > ja, block en deflect als aparte keuzes vind ik goed. deflect ook als een hogere lvl unlock
+52. > tank build met shield
+53. > riot shield
+54. > lijkt me ook cool als je met je fists muren en de grond kan slaan om te stuiteren / een speed boost te krijgen
+55. > ligt eraan of je wallbreak hebt
+56. > go

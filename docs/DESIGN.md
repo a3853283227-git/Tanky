@@ -49,7 +49,7 @@ Je stelt je eigen gun modulair samen i.p.v. vooraf gekozen guns:
   - `Focus (+4)` — stilstaan of langzaam bewegen maakt crosshair kleiner en nauwkeuriger.
   - `Sweep (+5)` — crosshair beweegt continu van links naar rechts (timen!).
   - `Blink (+6)` — crosshair verspringt na **elk schot** naar een nieuwe schermpositie.
-- **Hoog Recoil-optie**: extra recoil als mogelijke trade-off (let op anti-cheat / server-side afdwingbaarheid, zie §7).
+- **Hoog Recoil-optie**: extra recoil als mogelijke trade-off (let op anti-cheat / server-side afdwingbaarheid, zie §8).
 
 ---
 
@@ -63,9 +63,26 @@ Alle onderstaande granaat-ideeën zijn goedgekeurd voor losse wapenslots:
 
 ---
 
-## 6. Movement Trade-offs & Melee
+## 6. Melee, Fists, Riot Shield & Wallbreak
+### Melee (Los Wapenslot)
+- **Block vs. Deflect (aparte keuzes)**:
+  - **Block**: stopt inkomende kogels bij goede timing.
+  - **Deflect** *(hogere level unlock)*: kaatst inkomende kogels gericht terug naar waar je mikt.
+  - **Timing-straf (Trade-off)**: als er tijdens je block/deflect geen kogel op je afkomt, ben je **1 seconde kwetsbaar** — lagere movement speed + geen andere movement-optie kunnen gebruiken.
+- **Air-Slam Melee**: vanuit de lucht instant naar de grond teleporteren en spelers eronder beschadigen (als Trade-off).
+- **Fists**: met je vuisten muren en de grond slaan om te stuiteren en een **speed-boost** te krijgen.
+
+### Tank Build & Riot Shield
+- **Riot Shield**: fysiek riot-shield als los wapenslot om een 1P tank-build mee te bouwen.
+
+### Wallbreak (Aparte Keuze)
+- **Wallbreak**: losse optie/trade-off die bepaalt of je aanvallen (zoals Fists en wapens) ook muren kapotslaan (zonder Wallbreak stuiteren Fists af zonder je eigen afzetmuur te slopen).
+
+---
+
+## 7. Movement Trade-offs
 ### Speciale Movement (als Trade-off i.p.v. gratis)
-- **Crouch**, **Slide**, **Wallrun** (op zijkanten van muren lopen + wall-jump) en **Air-Slam Melee** (vanuit de lucht instant naar de grond teleporteren en spelers eronder beschadigen) worden allemaal **Trade-offs**.
+- **Crouch**, **Slide** en **Wallrun** (op zijkanten van muren lopen + wall-jump) worden allemaal eigen **Trade-offs**.
 
 ### Binaire Movement Handicaps (geven Points!)
 - **Geen Sprong (`+Points`)**: niet kunnen springen.
@@ -75,14 +92,14 @@ Alle onderstaande granaat-ideeën zijn goedgekeurd voor losse wapenslots:
 
 ---
 
-## 7. Anti-Cheat & Server-Side Afdwingen
+## 8. Anti-Cheat & Server-Side Afdwingen
 Belangrijk aandachtspunt: pure client-side beperkingen zijn op Roblox makkelijk te exploiteren.
-- **Server-side afdwingen**: Aim Styles (server berekent hoek-offset uit kijkrichting + tijd/seed), Movement Handicaps (server controleert verplaatsingsdelta's t.o.v. kijkrichting en recente schot-impulsen), Reload/Ammo, Granaten, FireRate en HP.
+- **Server-side afdwingen**: Aim Styles (server berekent hoek-offset uit kijkrichting + tijd/seed), Movement Handicaps (server controleert verplaatsingsdelta's t.o.v. kijkrichting en recente schot-impulsen), Melee Block/Deflect-vensters & 1s straf, Reload/Ammo, Granaten, FireRate en HP.
 - **Client-gevoelige camera-handicaps** (zoals puur visuele camera-recoil): voorzichtig zijn met Points of koppelen aan server-side effecten.
 
 ---
 
-## 8. Gamemodes, Flow & Custom Servers
+## 9. Gamemodes, Flow & Custom Servers
 - **Team vs Team = live wachtrij (nul dode wachttijd)**:
   - **Pure chaos / Kill-score**: korte potjes, **map reset elke 5 minuten**.
   - Je spawnt direct in TvT en queued vanuit daar voor **1v1 / 2v2 / 3v3** (met direct rematch / volgende duel na afloop).
