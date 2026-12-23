@@ -65,3 +65,5 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 57. > Ik weet alleen nog niet hoe het menu eruitziet waar je de tradeoffs kan kiezen
 58. > Kun je een voorbeeldgui bij 1 maken?
 59. > Kun je hem voor mobile maken? Mn scherm is 50% minder breed dan op pc, dus ik zie alle gui onderelkaar. Go
+60. > De lijsten zijn mega
+61. > Geef me ook de optie om mijn lvl aan te passen met een admin gui onderin buiten de gui. Go
