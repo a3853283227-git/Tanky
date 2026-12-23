@@ -52,3 +52,6 @@ Chronologisch overzicht van alle prompts uit de eerste brainstormsessie (onbewer
 44. > al die ideeën zijn goed. ik zie het als losse wapenslots
 45. > ook cool bij deze game is dat je werkelijk kan levelen en nieuwe trade-offs kan unlocken. en hoger level is niet automatisch een sterkere build
 46. > ik zou een ontwerpdoc maken waar we de ideeën opschrijven
+47. > "Trade-off" klinkt ook als een coole fps naam. wat zijn nog meer passende namen?
+48. > Zero Sum en Give & Take
+49. > alles wat ik schrijf bewaren + wat ik zeg dat goede ideeën zijn van jou. (ook hiervoor). niets doen totdat ik "go" zeg. go.
